@@ -21,7 +21,7 @@ services:
     # 正确做法是前面放一个带 TLS 的反向代理，或者本机 SSH 隧道过去：
     #     ssh -L 8080:127.0.0.1:8080 你的服务器
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:18080:8080"
 
     environment:
       OCICORE_ADDR: "0.0.0.0:8080"
@@ -31,7 +31,7 @@ services:
       OCICORE_SESSION_TTL: "12h"
       # 只有确实在反向代理之后才开。开着而没有代理，等于让任何人
       # 通过伪造 X-Forwarded-For 绕过登录失败限流。
-      # OCICORE_TRUST_PROXY: "true"
+      OCICORE_TRUST_PROXY: "true"
       #
       # 主密钥也可以由外部注入，此时数据目录里不再落 master.key。
       # 适合用 docker secret / 云上的密钥管理来托管。

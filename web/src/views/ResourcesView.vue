@@ -607,4 +607,10 @@ const stateText = (s: string) => (t.enums.lifecycle as Record<string, string>)[s
 .cols-ip { grid-template-columns: 170px 56px 130px minmax(140px, 1fr) 96px 64px; }
 .cols-vcn { grid-template-columns: minmax(140px, 1fr) 130px 150px minmax(120px, 1fr) 48px 90px; }
 .cols-cc { grid-template-columns: minmax(150px, 1fr) 130px 90px minmax(160px, 1.4fr) 64px; }
+
+/* 移动端：表格列宽总和远超卡片宽，卡片（.sec）已改为横向滚动；
+   表格自身要按内容定宽（同时不小于容器），否则表头背景会在滚动后断掉。 */
+@media (max-width: 767px) {
+  .head, .row { width: max-content; min-width: 100%; }
+}
 </style>

@@ -64,7 +64,7 @@ function commit() {
   background: var(--scrim); backdrop-filter: blur(3px);
 }
 .dlg {
-  width: 480px; padding: 24px; border-radius: var(--radius-xl);
+  width: min(480px, calc(100vw - 32px)); padding: 24px; border-radius: var(--radius-xl);
   border: 1px solid var(--border-default); background: var(--bg-elevated);
   box-shadow: var(--shadow-4); animation: pop var(--dur-normal) var(--ease-spring);
 }

@@ -64,6 +64,13 @@ function permBadge(a: Account): { text: string; tone: 'ok' | 'missing' | 'unknow
 
 const instancesOf = (id: string) => state.instances.filter(i => i.accountId === id && i.state !== 'TERMINATED')
 
+/** ARM 配额已满（OCPU 或内存任一到顶）。不限量时 limit 为 0，不算满。 */
+function quotaFull(a: Account): boolean {
+  const ocpuFull = !a.quota.unlimited.ocpu && a.quota.ocpuLimit > 0 && a.quota.ocpuUsed >= a.quota.ocpuLimit
+  const memFull = !a.quota.unlimited.mem && a.quota.memLimit > 0 && a.quota.memUsed >= a.quota.memLimit
+  return ocpuFull || memFull
+}
+
 /**
  * 卡片 / 列表两种视图。
  *
@@ -169,19 +176,44 @@ watch(view, v => localStorage.setItem('oci.accountView', v))
               <p class="acct__stat mono dim">{{ instancesOf(a.id).filter(i => i.state === 'STOPPED').length }}</p></div>
           </div>
 
-          <div class="acct__quota">
-            <span class="t-2xs dim">{{ t.accountsPage.armQuota }}</span>
-            <span class="acct__track">
-              <span v-if="!a.quota.unlimited.ocpu" class="acct__fill" :style="{
-                width: pct(a.quota.ocpuUsed, a.quota.ocpuLimit) + '%',
-                background: usageTone(a.quota.ocpuUsed, a.quota.ocpuLimit)
-              }" />
-            </span>
-            <span class="mono t-2xs acct__quota-val"
-                  :style="{ color: a.quota.unlimited.ocpu ? 'var(--text-secondary)' : usageTone(a.quota.ocpuUsed, a.quota.ocpuLimit) }">
-              <template v-if="a.quota.unlimited.ocpu">{{ a.quota.ocpuUsed }} OCPU · {{ t.accountsPage.unlimited }}</template>
-              <template v-else>{{ a.quota.ocpuUsed }} / {{ a.quota.ocpuLimit }} OCPU</template>
-            </span>
+          <!-- 配额标题级数字：OCPU 与内存各一行大数字 + 细线进度条，与总览 KPI 同一套数字样式 -->
+          <div class="acct__quotas">
+            <div class="acct__quota-head">
+              <span class="t-2xs dim">{{ t.accountsPage.armQuota }}</span>
+              <span v-if="quotaFull(a)" class="acct__quota-full">{{ t.accountsPage.quotaFull }}</span>
+            </div>
+            <div class="acct__quota-big">
+              <div class="acct__quota-big-row">
+                <span class="t-2xs dim">ARM OCPU</span>
+                <span class="num-headline acct__quota-big-val"
+                      :style="{ color: a.quota.unlimited.ocpu ? 'var(--text-secondary)' : usageTone(a.quota.ocpuUsed, a.quota.ocpuLimit) }">
+                  <template v-if="a.quota.unlimited.ocpu">{{ a.quota.ocpuUsed }}<span class="acct__quota-big-unit"> OCPU · {{ t.accountsPage.unlimited }}</span></template>
+                  <template v-else>{{ a.quota.ocpuUsed }} / {{ a.quota.ocpuLimit }}<span class="acct__quota-big-unit"> OCPU</span></template>
+                </span>
+              </div>
+              <span class="acct__track">
+                <span v-if="!a.quota.unlimited.ocpu" class="acct__fill" :style="{
+                  width: pct(a.quota.ocpuUsed, a.quota.ocpuLimit) + '%',
+                  background: usageTone(a.quota.ocpuUsed, a.quota.ocpuLimit)
+                }" />
+              </span>
+            </div>
+            <div class="acct__quota-big">
+              <div class="acct__quota-big-row">
+                <span class="t-2xs dim">{{ t.overviewHunt.ov.memory }}</span>
+                <span class="num-headline acct__quota-big-val"
+                      :style="{ color: a.quota.unlimited.mem ? 'var(--text-secondary)' : usageTone(a.quota.memUsed, a.quota.memLimit) }">
+                  <template v-if="a.quota.unlimited.mem">{{ a.quota.memUsed }}<span class="acct__quota-big-unit"> GB · {{ t.accountsPage.unlimited }}</span></template>
+                  <template v-else>{{ a.quota.memUsed }} / {{ a.quota.memLimit }}<span class="acct__quota-big-unit"> GB</span></template>
+                </span>
+              </div>
+              <span class="acct__track">
+                <span v-if="!a.quota.unlimited.mem" class="acct__fill" :style="{
+                  width: pct(a.quota.memUsed, a.quota.memLimit) + '%',
+                  background: usageTone(a.quota.memUsed, a.quota.memLimit)
+                }" />
+              </span>
+            </div>
           </div>
 
           <footer class="acct__foot">
@@ -304,6 +336,7 @@ watch(view, v => localStorage.setItem('oci.accountView', v))
 .table-row.acols { position: relative; height: 56px; cursor: pointer; }
 .table-row.acols:hover { background: var(--bg-hover); }
 .table-row.acols.is-error { background: color-mix(in srgb, var(--danger) 5%, transparent); }
+.table-row.acols.is-error .acct-bar { background: var(--danger); }
 .table-row.acols.is-disabled { opacity: 0.55; }
 .acols .acct-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
 
@@ -322,6 +355,8 @@ watch(view, v => localStorage.setItem('oci.accountView', v))
    任何一个意外的长值都不该把卡片布局带歪。 */
 .acct__quota-val { white-space: nowrap; flex: 0 0 auto; }
 
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+
 /* 窄屏收列。
  *
  * 卡片 .card 带 overflow: hidden（裁圆角用的），列放不下时不会出滚动条，
@@ -337,7 +372,17 @@ watch(view, v => localStorage.setItem('oci.accountView', v))
   .acols { grid-template-columns: minmax(190px, 1.6fr) minmax(140px, 1fr) minmax(130px, 1fr) 44px; }
 }
 
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+/* 移动端：卡片最小 340px 在 278px 内容区里会被裁掉，改单列；
+   列表视图只留账号 + 菜单两列（套餐与上次检查在卡片视图和抽屉里都能看到）。
+   表头与行里的子元素顺序不同（行首多了绝对定位的身份色条），
+   所以 nth-child 下标表头与行要分开写。 */
+@media (max-width: 767px) {
+  .grid { grid-template-columns: 1fr; }
+  .table-head.acols > :nth-child(2), .table-head.acols > :nth-child(6) { display: none; }
+  .table-row.acols > :nth-child(3), .table-row.acols > :nth-child(7) { display: none; }
+  .acols { grid-template-columns: minmax(0, 1fr) 44px; }
+}
+
 /* 账号卡骨架：左侧身份色条位置留一条灰，其余按卡片的几行文字排 */
 .sk-acct { display: flex; overflow: hidden; min-height: 150px; }
 .sk-acct__bar { width: 4px; flex: 0 0 auto; background: var(--bg-inset); }
@@ -345,7 +390,8 @@ watch(view, v => localStorage.setItem('oci.accountView', v))
 .acct { display: flex; overflow: hidden; cursor: pointer; transition: border-color var(--dur-fast); }
 .acct:hover { border-color: var(--border-strong); }
 .acct:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.acct.is-error { border-color: var(--danger); filter: saturate(0.72); }
+.acct.is-error { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 5%, var(--bg-surface)); }
+.acct.is-error .acct__bar { background: var(--danger); }
 .acct.is-disabled { opacity: 0.55; }
 .acct__bar { width: 4px; flex: 0 0 auto; background: var(--c); }
 .acct__body { flex: 1 1 auto; min-width: 0; padding: 20px; }
@@ -384,11 +430,18 @@ watch(view, v => localStorage.setItem('oci.accountView', v))
 }
 .acct__stats { margin-top: 16px; display: flex; gap: 20px; }
 .acct__stat-label { margin: 0; font-size: 11px; color: var(--text-tertiary); }
-.acct__stat { margin: 0; font-size: 16px; font-weight: 600; }
-.acct__quota { margin-top: 14px; display: grid; grid-template-columns: 66px 1fr 82px; gap: 10px; align-items: center; }
+.acct__stat { margin: 0; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .acct__track { height: 6px; border-radius: var(--radius-full); background: var(--bg-inset); overflow: hidden; }
 .acct__fill { display: block; height: 6px; border-radius: var(--radius-full); }
-.acct__quota .mono { text-align: right; }
+/* 标题级配额：大数字 + 4px 细线条 */
+.acct__quotas { margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
+.acct__quota-head { display: flex; align-items: center; justify-content: space-between; }
+.acct__quota-full { font-size: 12px; font-weight: 600; color: var(--danger); }
+.acct__quota-big-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.acct__quota-big-val { font-size: 26px; line-height: 32px; white-space: nowrap; }
+.acct__quota-big-unit { font-size: 12px; font-weight: 600; }
+.acct__quota-big .acct__track { margin-top: 6px; height: 4px; }
+.acct__quota-big .acct__fill { height: 4px; }
 .acct__foot {
   margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-subtle);
   display: flex; align-items: center; gap: 7px; font-size: 12px;

@@ -21,7 +21,9 @@ button, input, textarea, select { font-family: inherit; }
   background-clip: content-box;
 }
 
-.mono { font-family: var(--font-mono); }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+/* 标题级数字：KPI 与配额大数字，等宽 tabular，不随字数跳动 */
+.num-headline { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: 700; letter-spacing: -0.01em; }
 .t-2xs { font-size: 11px; line-height: 16px; }
 .t-xs { font-size: 12px; line-height: 18px; }
 .t-sm { font-size: 13px; line-height: 20px; }
@@ -42,7 +44,7 @@ button, input, textarea, select { font-family: inherit; }
 .card-pad { padding: 20px; }
 .glass {
   background: var(--glass-bg);
-  backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(8px) saturate(140%);
   border: 1px solid var(--glass-border);
 }
 
@@ -103,10 +105,11 @@ select.input {
 .pill {
   display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px;
   border-radius: var(--radius-full); border: 1px solid var(--border-default);
-  background: var(--bg-inset); color: var(--text-secondary);
+  background: var(--bg-surface); color: var(--text-secondary);
   font-size: 12px; font-weight: 500; cursor: pointer;
 }
-.pill.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+/* 草图里的 pill：选中是墨色实底 + 白字，不是焦橙描边。 */
+.pill.is-active { border-color: var(--text-primary); background: var(--text-primary); color: #fff; }
 
 .table-head, .table-row { display: grid; align-items: center; }
 .table-head {
@@ -120,7 +123,7 @@ select.input {
 
 .page { max-width: var(--content-max); margin: 0 auto; padding: 24px 24px 80px; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 20px; gap: 16px; }
-.page-title { font-size: 24px; line-height: 32px; font-weight: 600; }
+.page-title { font-size: 30px; line-height: 38px; font-weight: 700; letter-spacing: -0.01em; }
 .page-sub { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
 
 /* §7 特效 —— 只动画 transform / opacity */
@@ -197,4 +200,15 @@ select.input {
   animation-duration: 1ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 1ms !important;
+}
+
+/* ---------- 移动端（≤767px，约 390px 宽手机）----------
+ * 侧边栏在 ≤1279px 已收成 64px 图标轨，内容区只剩约 326px，
+ * 再扣页面边距就不到 280px。这里只收全局的边距与页头，
+ * 各页自己的表格/行布局在各自组件里处理。 */
+@media (max-width: 767px) {
+  .page { padding: 16px 16px 64px; }
+  .page-head { flex-wrap: wrap; }
+  .page-title { font-size: 24px; line-height: 32px; }
+  .card-pad { padding: 16px; }
 }

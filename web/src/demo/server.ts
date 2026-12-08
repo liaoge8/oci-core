@@ -1524,7 +1524,13 @@ on('GET', '/api/capacity', () => ({ watches: structuredClone(watches), probeInte
 const probeRows = (region: string) => [1, 2, 3].map(n => {
   const ok = Math.random() < 0.35
   return { availabilityDomain: AD(region, n), short: `AD-${n}`, status: ok ? 'AVAILABLE' : 'OUT_OF_HOST_CAPACITY',
-    statusText: ok ? L('有容量', 'Available') : L('没有容量', 'Out of capacity'), availableCount: ok ? Math.floor(rand(1, 6)) : 0 }
+    statusText: ok ? L('有容量', 'Available') : L('没有容量', 'Out of capacity'), availableCount: ok ? Math.floor(rand(1, 6)) : 0,
+    // FD 分行用另一套状态码（OUT_OF_CAPACITY），与后端约定一致。
+    faultDomains: [1, 2, 3].map(fd => {
+      const fdOk = ok && Math.random() < 0.5
+      return { faultDomain: `FAULT-DOMAIN-${fd}`, status: fdOk ? 'AVAILABLE' : 'OUT_OF_CAPACITY',
+        count: fdOk ? Math.floor(rand(1, 4)) : 0 }
+    }) }
 })
 on('POST', '/api/capacity/probe', (_, __, b) => ({ region: b.region || 'ap-tokyo-1', shape: b.shape,
   results: probeRows(b.region || 'ap-tokyo-1'), notice: L('演示数据：结果随机生成', 'Demo data: results are random') }))
@@ -1532,6 +1538,7 @@ on('POST', '/api/capacity', (_, __, b) => {
   const r = b.region || 'ap-tokyo-1'
   const w: D.CapacityWatchDTO = { id: uid('cw-'), accountId: b.accountId, region: r, availabilityDomain: b.availabilityDomain || AD(r),
     availabilityDomainShort: 'AD-1', shape: b.shape, ocpus: b.ocpus ?? 1, memoryGb: b.memoryGb ?? 6, enabled: true,
+    faultDomain: b.faultDomain ?? '',
     lastStatus: 'OUT_OF_HOST_CAPACITY', statusText: L('没有容量', 'Out of capacity'), lastCount: 0, lastError: '',
     lastCheckedAt: iso(Date.now()), lastChangedAt: iso(Date.now()), createdAt: iso(Date.now()), updatedAt: iso(Date.now()) }
   watches.unshift(w)

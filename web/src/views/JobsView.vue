@@ -201,7 +201,9 @@ function askClear() {
   display: inline-flex; align-items: center; gap: 6px;
 }
 .filter:hover { border-color: var(--border-strong); color: var(--text-primary); }
-.filter.is-on { border-color: var(--accent); color: var(--text-primary); background: var(--bg-hover); }
+/* 草图里的 pill：选中是墨色实底 + 白字。 */
+.filter.is-on { border-color: var(--text-primary); color: #fff; background: var(--text-primary); }
+.filter.is-on .filter__n { color: rgba(255, 255, 255, 0.7); }
 .filter__n { font-size: 11px; color: var(--text-tertiary); }
 
 .job { border-bottom: 1px solid var(--border-subtle); }

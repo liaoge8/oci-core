@@ -70,6 +70,8 @@ export interface Instance {
   ad: string
   /** 完整可用域名，形如 xxxx:US-SANJOSE-1-AD-1 */
   adFull: string
+  /** 容错域完整名，形如 FAULT-DOMAIN-1。空串表示后端没给 */
+  faultDomain: string
   shape: string
   ocpu: number
   memGb: number
@@ -139,11 +141,21 @@ export interface ConfirmL3 {
 
 export type ConfirmRequest = ConfirmL2 | ConfirmL3
 
+/** 从容量页「去 FD-X 开机器」带入创建抽屉的预填值。全部可选：没带的字段走抽屉默认。 */
+export interface CreateInstancePreset {
+  accountId?: string
+  shape?: string
+  ocpus?: number
+  memoryGb?: number
+  /** OCI 完整名 FAULT-DOMAIN-1/2/3；空串或缺省表示自动 */
+  faultDomain?: string
+}
+
 export type DrawerRequest =
   | { kind: 'instance'; id: string; tab?: string }
   | { kind: 'account'; id: string; tab?: string }
   | { kind: 'add-account' }
-  | { kind: 'create-instance' }
+  | { kind: 'create-instance'; preset?: CreateInstancePreset }
 
 /** KeyValueList 的一行 */
 export interface KvItem {

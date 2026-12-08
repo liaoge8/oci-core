@@ -47,10 +47,10 @@ const props = withDefaults(defineProps<{
   emptyText: ''
 })
 
-/** 分类色：dataviz 参考调色板 slot 1（蓝）、slot 2（橙）。 */
+/** 分类色：单主色体系——slot 1 焦橙（出站）、slot 2 暖灰（入站）。 */
 const SERIES_COLORS = {
-  light: ['#2a78d6', '#eb6834'],
-  dark: ['#3987e5', '#d95926']
+  light: ['#f73b20', '#78716c'],
+  dark: ['#f73b20', '#78716c']
 }
 
 const hasData = computed(() => props.series.some(s => s.data.length > 0))

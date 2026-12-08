@@ -1281,4 +1281,9 @@ onMounted(() => {
   }
   .ca-detail__grid { grid-template-columns: 1fr; }
 }
+
+/* 移动端：审计表列宽总和远超卡片宽，随卡片横向滚动（同各资源表）。 */
+@media (max-width: 767px) {
+  .ca-cols { width: max-content; min-width: 100%; }
+}
 </style>

@@ -171,6 +171,40 @@ func (c *Client) ListAvailabilityDomains(ctx context.Context, region, compartmen
 	return out, nil
 }
 
+// FaultDomain 是可用域里的一个故障域。一个 AD 里固定三个，
+// 规范名是 FAULT-DOMAIN-1/2/3。
+type FaultDomain struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	CompartmentID string `json:"compartmentId"`
+}
+
+// ListFaultDomains 列出某可用域下的故障域。region 留空则用客户端默认区域。
+//
+// Identity API：GET /availabilityDomains/{availabilityDomain}/faultDomains，
+// compartmentId 用租户 OCID（与 ListAvailabilityDomains 同一口径）。
+// 返回的 Name 就是创建实例与容量报告里用的规范名（FAULT-DOMAIN-1/2/3）。
+func (c *Client) ListFaultDomains(ctx context.Context, region, availabilityDomain, compartmentOCID string) ([]FaultDomain, error) {
+	if compartmentOCID == "" {
+		compartmentOCID = c.creds.TenancyOCID
+	}
+	query := url.Values{}
+	query.Set("compartmentId", compartmentOCID)
+
+	var out []FaultDomain
+	_, err := c.Do(ctx, Request{
+		Method:  http.MethodGet,
+		Service: ServiceIdentity,
+		Path:    "/availabilityDomains/" + url.PathEscape(availabilityDomain) + "/faultDomains",
+		Region:  region,
+		Query:   query,
+	}, &out)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // Policy 是一条 IAM 策略。Statements 是策略语句原文，权限自检靠解析它们推算权限。
 type Policy struct {
 	ID             string   `json:"id"`

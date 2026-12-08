@@ -1,33 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { useRoute } from 'vue-router'
 import { useStore } from '@/store'
 import BrandMark from '@/components/BrandMark.vue'
+import { useNavItems } from '@/lib/nav'
 import { locale, setLocale, t } from '@/i18n'
 
-const route = useRoute()
-const { state, visibleInstances, activeJobCount } = useStore()
+const { state } = useStore()
 
-const items = computed(() => [
-  { to: '/overview', icon: '▦', label: t.nav.side.overview },
-  { to: '/accounts', icon: '⬡', label: t.nav.side.accounts, badge: state.accounts.length },
-  { to: '/instances', icon: '▤', label: t.nav.side.instances, badge: visibleInstances.value.filter(i => i.state !== 'TERMINATED').length },
-  { to: '/network', icon: '⌗', label: t.nav.side.network },
-  { to: '/storage', icon: '◱', label: t.nav.side.storage },
-  // 按账号盘点：网络、存储两页按资源类型跨账号聚合，这一页反过来按账号看。
-  { to: '/resources', icon: '▣', label: t.nav.side.resources },
-  // 徽标只数进行中的：已结束的任务不需要注意力。
-  { to: '/jobs', icon: '◷', label: t.nav.side.jobs, badge: activeJobCount.value, live: activeJobCount.value > 0 },
-  { to: '/capacity', icon: '◇', label: t.nav.side.capacity },
-  { to: '/billing', icon: '¤', label: t.nav.side.billing },
-  { to: '/hunt', icon: '◈', label: t.nav.side.hunt },
-  { to: '/proxies', icon: '⇄', label: t.nav.side.proxies },
-  { to: '/notifications', icon: '✎', label: t.nav.side.notifications },
-  { to: '/settings', icon: '⚙', label: t.nav.side.settings }
-])
-
-/** 磁吸指示器（§7 Tier 2.11）：只动 transform */
-const activeIndex = computed(() => Math.max(0, items.value.findIndex(i => route.path.startsWith(i.to))))
+/** 13 项导航见 lib/nav.ts，与移动端 logo 下拉同一份来源。 */
+const items = useNavItems()
 </script>
 
 <template>
@@ -38,8 +18,8 @@ const activeIndex = computed(() => Math.max(0, items.value.findIndex(i => route.
     </div>
 
     <div class="side__nav">
-      <span class="side__indicator" :style="{ transform: `translateY(${activeIndex * 40}px)` }" />
-      <RouterLink v-for="item in items" :key="item.to" :to="item.to" class="side__item">
+      <RouterLink v-for="(item, n) in items" :key="item.to" :to="item.to" class="side__item">
+        <span class="mono side__num">{{ String(n + 1).padStart(2, '0') }}</span>
         <span class="side__icon">{{ item.icon }}</span>
         <span class="side__label">{{ item.label }}</span>
         <span v-if="item.badge" class="side__badge mono" :class="{ 'is-live': item.live }">{{ item.badge }}</span>
@@ -47,10 +27,6 @@ const activeIndex = computed(() => Math.max(0, items.value.findIndex(i => route.
     </div>
 
     <div class="side__foot">
-      <button class="side__item side__item--btn" @click="state.theme = state.theme === 'dark' ? 'light' : 'dark'">
-        <span class="side__icon">{{ state.theme === 'dark' ? '☾' : '☀' }}</span>
-        <span class="side__label">{{ state.theme === 'dark' ? t.nav.toLight : t.nav.toDark }}</span>
-      </button>
       <button class="side__item side__item--btn" @click="state.sidebarCollapsed = !state.sidebarCollapsed">
         <span class="side__icon">{{ state.sidebarCollapsed ? '»' : '«' }}</span>
         <span class="side__label">{{ state.sidebarCollapsed ? t.nav.expand : t.nav.collapse }}</span>
@@ -67,11 +43,11 @@ const activeIndex = computed(() => Math.max(0, items.value.findIndex(i => route.
 <style scoped>
 .side {
   width: var(--sidebar-w); flex: 0 0 auto; display: flex; flex-direction: column;
-  background: var(--bg-surface); border-right: 1px solid var(--border-subtle);
+  background: var(--bg-base); border-right: 1px solid var(--border-subtle);
   transition: width var(--dur-normal) var(--ease-standard);
 }
 .side.is-collapsed { width: var(--sidebar-w-collapsed); }
-.side.is-collapsed .side__label, .side.is-collapsed .side__badge, .side.is-collapsed .side__name { opacity: 0; }
+.side.is-collapsed .side__label, .side.is-collapsed .side__badge, .side.is-collapsed .side__name, .side.is-collapsed .side__num { opacity: 0; }
 
 .side__brand {
   height: var(--topbar-h); display: flex; align-items: center; gap: 9px; padding: 0 18px;
@@ -81,20 +57,19 @@ const activeIndex = computed(() => Math.max(0, items.value.findIndex(i => route.
 .side__name { font-size: 14px; font-weight: 600; white-space: nowrap; transition: opacity var(--dur-fast); }
 
 .side__nav { position: relative; flex: 1 1 auto; padding: 10px 8px; overflow: hidden; }
-.side__indicator {
-  position: absolute; left: 8px; top: 18px; width: 3px; height: 22px;
-  border-radius: var(--radius-full); background: var(--accent);
-  transition: transform 320ms var(--ease-spring);
-}
 .side__item {
-  display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 12px; margin-bottom: 2px;
-  border: 0; width: 100%; border-radius: var(--radius-md); background: transparent;
+  display: flex; align-items: center; gap: 11px; height: 40px; padding: 0 12px; margin-bottom: 2px;
+  border: 1px solid transparent; width: 100%; border-radius: var(--radius-md); background: transparent;
   color: var(--text-secondary); font-size: 13px; cursor: pointer; text-align: left;
   transition: background var(--dur-fast), color var(--dur-fast);
 }
 .side__item:hover { background: var(--bg-hover); color: var(--text-primary); }
 .side__item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.side__item.router-link-active { background: var(--bg-hover); color: var(--text-primary); font-weight: 600; }
+/* 草图里的选中态：白卡 + 1px 细线 + 焦橙图标，不用侧边指示条。 */
+.side__item.router-link-active { background: var(--bg-surface); border-color: var(--border-default); color: var(--text-primary); font-weight: 600; }
+.side__item.router-link-active .side__icon { color: var(--accent); }
+.side__num { width: 18px; flex: 0 0 auto; font-size: 11px; color: var(--text-tertiary); transition: opacity var(--dur-fast); }
+.side__item.router-link-active .side__num { color: var(--accent); }
 .side__icon { width: 18px; flex: 0 0 auto; text-align: center; font-size: 14px; }
 .side__label { flex: 1 1 auto; white-space: nowrap; transition: opacity var(--dur-fast); }
 .side__badge {
@@ -109,8 +84,16 @@ const activeIndex = computed(() => Math.max(0, items.value.findIndex(i => route.
 }
 .side__item--btn { height: 34px; }
 
-@media (max-width: 1279px) {
+/* 草图里侧边栏在 ≥920px 才出现，920px 以下导航收进顶栏 logo 下拉。
+   之前在 ≤1279px 就收成 64px 图标轨，1024px 的桌面屏上文字导航全没了。 */
+@media (max-width: 919px) {
   .side { width: var(--sidebar-w-collapsed); }
-  .side .side__label, .side .side__badge, .side .side__name { opacity: 0; }
+  .side .side__label, .side .side__badge, .side .side__name, .side .side__num { opacity: 0; }
+}
+
+/* 移动端：左侧图标轨整个收掉，导航收进顶栏 logo 下拉（见 AppTopBar）。
+   display: none 而不是收窄——64px 的轨在 390px 屏上也要吃掉近两成宽度。 */
+@media (max-width: 767px) {
+  .side { display: none; }
 }
 </style>

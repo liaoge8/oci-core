@@ -404,8 +404,10 @@ const directCount = computed(() => usableAccounts.value.length - boundCount.valu
   width: 110px; flex: 0 0 auto; font-size: 13px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* 代理地址要完整可见：之前定宽 210px，tinyproxy 地址（约 40 字符）一定被截断。
+   改成弹性宽度，吃掉行内剩下的空间；实在放不下才省略。 */
 .px__addr {
-  width: 210px; flex: 0 0 auto;
+  flex: 1 1 260px; min-width: 200px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .px__lat { width: 56px; text-align: right; flex: 0 0 auto; }
@@ -427,12 +429,27 @@ const directCount = computed(() => usableAccounts.value.length - boundCount.valu
 .asg__bar { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
 .asg__spacer { flex: 1 1 auto; min-width: 8px; }
 .asg__cur {
-  width: 220px; text-align: right; flex: 0 0 auto;
+  flex: 1 1 220px; min-width: 160px; text-align: right;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
 @media (max-width: 1100px) {
   .px__label, .px__when { display: none; }
   .asg__cur { display: none; }
+}
+
+/* 移动端：代理行里地址（210px）+ 绑定账号（108px）+ 延迟 + 三个按钮
+   在 278px 里放不下。上一轮只把地址改成弹性，结果三个按钮先把宽度
+   占满，地址被挤到 0 宽直接看不见，删除按钮也被顶出屏外。
+   现在整行允许换行：第一行放状态 + 标签，地址独占一整行（完整可见，
+   不截断），第三行放按钮。 */
+@media (max-width: 767px) {
+  .px__bound, .px__lat { display: none; }
+  .px { flex-wrap: wrap; height: auto; min-height: 46px; padding: 8px 16px; row-gap: 6px; }
+  /* 地址独占一行：允许换行显示完整地址，而不是截成省略号。 */
+  .px__addr { flex: 1 1 100%; min-width: 0; white-space: normal; word-break: break-all; }
+  .px__spacer { display: none; }
+  .asg { flex-wrap: wrap; height: auto; min-height: 52px; padding: 10px 16px 10px 17px; row-gap: 8px; }
+  .asg :deep(.sm__trigger) { flex: 1 1 100%; }
 }
 </style>

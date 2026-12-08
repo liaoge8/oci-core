@@ -3,6 +3,8 @@ package ociclient
 import (
 	"context"
 	"net/http"
+	"sort"
+	"strings"
 	"time"
 
 	"ocicore/internal/i18n"
@@ -25,6 +27,37 @@ const (
 	// 对它做轮询监控是纯粹的浪费，UI 上必须和 OUT_OF_HOST_CAPACITY 区分开。
 	CapacityHardwareNotSupported = "HARDWARE_NOT_SUPPORTED"
 )
+
+// 故障域的规范名：一个可用域里固定三个，OCI 只认这三个。
+const (
+	// FaultDomain1 是 FAULT-DOMAIN-1。
+	FaultDomain1 = "FAULT-DOMAIN-1"
+	// FaultDomain2 是 FAULT-DOMAIN-2。
+	FaultDomain2 = "FAULT-DOMAIN-2"
+	// FaultDomain3 是 FAULT-DOMAIN-3。
+	FaultDomain3 = "FAULT-DOMAIN-3"
+)
+
+// NormalizeFaultDomain 把输入规整成规范的故障域名。
+//
+// 空串表示"不指定"（创建时自动选择，监控时看整个可用域），返回 "" 与 true。
+// 大小写不敏感，前后空白忽略；规范名之外的任何值都返回 false，
+// 调用方据此报 400，而不是静默把它当成自动——静默降级会让用户以为
+// 自己盯住了 FD-3，实际却在看整个 AD。
+func NormalizeFaultDomain(s string) (string, bool) {
+	switch strings.ToUpper(strings.TrimSpace(s)) {
+	case "":
+		return "", true
+	case FaultDomain1:
+		return FaultDomain1, true
+	case FaultDomain2:
+		return FaultDomain2, true
+	case FaultDomain3:
+		return FaultDomain3, true
+	default:
+		return "", false
+	}
+}
 
 // CapacityShapeRequest 是要查询的一个规格。
 type CapacityShapeRequest struct {
@@ -138,6 +171,89 @@ func (r *CapacityReport) StatusOf(shape string) string {
 		}
 	}
 	return ""
+}
+
+// StatusOfFD 返回某个规格在指定故障域的可用状态，找不到时返回空串。
+func (r *CapacityReport) StatusOfFD(shape, faultDomain string) string {
+	if r == nil {
+		return ""
+	}
+	for _, a := range r.ShapeAvailabilities {
+		if a.InstanceShape == shape && a.FaultDomain == faultDomain {
+			return a.AvailabilityStatus
+		}
+	}
+	return ""
+}
+
+// CountOfFD 返回某个规格在指定故障域的可用数量，找不到时返回 0。
+func (r *CapacityReport) CountOfFD(shape, faultDomain string) int64 {
+	if r == nil {
+		return 0
+	}
+	for _, a := range r.ShapeAvailabilities {
+		if a.InstanceShape == shape && a.FaultDomain == faultDomain {
+			return a.AvailableCount
+		}
+	}
+	return 0
+}
+
+// FaultDomainAvailabilities 返回某个规格在各故障域的结果，按故障域名排序。
+//
+// 注意：实测里不带 faultDomain 的查询并不总按故障域逐行返回——有时只回
+// 一行且 faultDomain 为空（2026-12-08 现网观察）。需要分行时调用方应先
+// 调 HasFaultDomainRows 判断，缺行时再逐个故障域补查（见 handleProbeCapacity）。
+// 带了 faultDomain 则只返回那一行。
+// 调用方不要自己再按行拼 AD 级状态：StatusOf 仍是 AD 级的唯一口径。
+func (r *CapacityReport) FaultDomainAvailabilities(shape string) []CapacityShapeAvailability {
+	if r == nil {
+		return nil
+	}
+	out := make([]CapacityShapeAvailability, 0, len(r.ShapeAvailabilities))
+	for _, a := range r.ShapeAvailabilities {
+		if a.InstanceShape == shape {
+			out = append(out, a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].FaultDomain < out[j].FaultDomain })
+	return out
+}
+
+// HasFaultDomainRows 判断报告里是否已有按故障域分行的结果。
+//
+// 只有 faultDomain 非空的行才算分行：单行空 faultDomain 的报告（实测中
+// 不带 faultDomain 的查询常这样返回）不能当分行用。
+func (r *CapacityReport) HasFaultDomainRows(shape string) bool {
+	if r == nil {
+		return false
+	}
+	for _, a := range r.ShapeAvailabilities {
+		if a.InstanceShape == shape && a.FaultDomain != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// MergeFaultDomainRows 从若干份逐故障域的报告里各取该规格的一行，按
+// FD-1/2/3 的顺序拼成分行结果。某份报告里没有该规格（或为 nil）时跳过
+// 那一行，不补空行——调用方据此判断补查是否拿到了可用数据。
+func MergeFaultDomainRows(shape string, reports ...*CapacityReport) []CapacityShapeAvailability {
+	out := make([]CapacityShapeAvailability, 0, len(reports))
+	for _, r := range reports {
+		if r == nil {
+			continue
+		}
+		for _, a := range r.ShapeAvailabilities {
+			if a.InstanceShape == shape && a.FaultDomain != "" {
+				out = append(out, a)
+				break
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].FaultDomain < out[j].FaultDomain })
+	return out
 }
 
 // CapacityStatusText 把状态码翻成给人看的短语。

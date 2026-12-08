@@ -22,7 +22,7 @@ const gid = `ocicore-${Math.random().toString(36).slice(2, 9)}`
        role="img" aria-label="OCI Core">
     <defs>
       <linearGradient :id="gid" x1="4" y1="14" x2="28" y2="8" gradientUnits="userSpaceOnUse">
-        <stop offset="0" stop-color="#F04E23" />
+        <stop offset="0" stop-color="#F73B20" />
         <stop offset="1" stop-color="currentColor" />
       </linearGradient>
     </defs>
@@ -32,10 +32,10 @@ const gid = `ocicore-${Math.random().toString(36).slice(2, 9)}`
           :stroke="`url(#${gid})`" stroke-width="2.2" stroke-linecap="round" />
 
     <!-- O：品牌橙，不随主题变 -->
-    <circle cx="11" cy="21" r="5.5" stroke="#F04E23" stroke-width="2.8" />
+    <circle cx="11" cy="21" r="5.5" stroke="#F73B20" stroke-width="2.8" />
 
     <!-- C 里的圆点 -->
-    <circle cx="21" cy="21" r="1.9" fill="#F04E23" />
+    <circle cx="21" cy="21" r="1.9" fill="#F73B20" />
     <circle cx="26.5" cy="21" r="1.9" fill="currentColor" opacity="0.6" />
   </svg>
 </template>

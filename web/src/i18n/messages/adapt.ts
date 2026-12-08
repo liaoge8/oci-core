@@ -30,7 +30,8 @@ const zh = {
   burst12: '突发 1/2',
   noBurst: '不突发（独占整颗 OCPU）',
   burst12Option: '突发 · 基线 1/2 OCPU',
-  burst18Option: '突发 · 基线 1/8 OCPU'
+  burst18Option: '突发 · 基线 1/8 OCPU',
+  fdAll: '全部容错域'
 }
 
 const en: typeof zh = {
@@ -65,7 +66,8 @@ const en: typeof zh = {
   burst12: 'Burst 1/2',
   noBurst: 'No burst (dedicated OCPU)',
   burst12Option: 'Burstable · baseline 1/2 OCPU',
-  burst18Option: 'Burstable · baseline 1/8 OCPU'
+  burst18Option: 'Burstable · baseline 1/8 OCPU',
+  fdAll: 'All fault domains'
 }
 
 export default { zh, en }

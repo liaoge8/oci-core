@@ -24,6 +24,9 @@ const zh = {
       `${alias} 内存配额 ${used} / ${limit} GB，已达 ${pct}%`,
     alertDisk: (name: string, used: number, limit: number) =>
       `${name} 引导卷 ${used} / ${limit} GB，剩余 ${limit - used} GB`,
+    alertCapacity: (code: string, shape: string, spec: string, fd: string) =>
+      `${code} · ${shape} ${spec} 在 ${fd} 有容量`,
+    capCode: '容量',
     paused: '已暂停',
     soon: '即将尝试',
     inSec: (s: number) => `${s} 秒后`,
@@ -43,7 +46,7 @@ const zh = {
     recent: '最近操作',
     quotaTitle: '配额与用量',
     quotaHidden: (n: number) => `按 ARM 用量排序，另有 ${n} 个账号未列出`,
-    quotaLegend: '≥90% 转警告色，满额转 danger',
+    quotaLegend: '≥80% 转警告色，满额转 danger',
     memory: '内存',
     blockFree: '块存储 · 免费'
   },
@@ -93,7 +96,15 @@ const zh = {
     precheck: '先查容量',
     noPrecheck: '不查容量',
     pause: '暂停',
-    resume: '恢复'
+    resume: '恢复',
+    colTask: '任务',
+    colAccount: '账号 · 区域',
+    colShape: '规格',
+    colInterval: '间隔',
+    colAttempts: '已尝试',
+    colState: '状态',
+    colLast: '上次结果',
+    attemptsUnit: '次'
   }
 }
 
@@ -122,6 +133,9 @@ const en: typeof zh = {
       `${alias} memory quota ${used} / ${limit} GB, at ${pct}%`,
     alertDisk: (name: string, used: number, limit: number) =>
       `${name} boot volume ${used} / ${limit} GB, ${limit - used} GB left`,
+    alertCapacity: (code: string, shape: string, spec: string, fd: string) =>
+      `${code} · ${shape} ${spec} has capacity in ${fd}`,
+    capCode: 'CAP',
     paused: 'Paused',
     soon: 'Trying soon',
     inSec: (s: number) => `in ${s}s`,
@@ -142,7 +156,7 @@ const en: typeof zh = {
     recent: 'Recent activity',
     quotaTitle: 'Quota and usage',
     quotaHidden: (n: number) => `Sorted by ARM usage; ${n} more ${n === 1 ? 'account' : 'accounts'} not shown`,
-    quotaLegend: '≥90% turns amber, full turns red',
+    quotaLegend: '≥80% turns amber, full turns red',
     memory: 'Memory',
     blockFree: 'Block storage · free'
   },
@@ -194,7 +208,15 @@ const en: typeof zh = {
     precheck: 'Pre-check capacity',
     noPrecheck: 'No pre-check',
     pause: 'Pause',
-    resume: 'Resume'
+    resume: 'Resume',
+    colTask: 'Task',
+    colAccount: 'Account · region',
+    colShape: 'Shape',
+    colInterval: 'Interval',
+    colAttempts: 'Tries',
+    colState: 'State',
+    colLast: 'Last result',
+    attemptsUnit: 'tries'
   }
 }
 

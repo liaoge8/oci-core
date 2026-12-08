@@ -340,4 +340,9 @@ onMounted(load)
   color: transparent; font-size: 10px; cursor: pointer;
 }
 .check.is-on { background: var(--accent); border-color: var(--accent); color: var(--bg-base); }
+
+/* 移动端：通知渠道卡片最小 320px 在 278px 内容区里会被裁掉，改单列 */
+@media (max-width: 767px) {
+  .cards { grid-template-columns: 1fr; }
+}
 </style>

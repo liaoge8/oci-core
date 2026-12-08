@@ -47,7 +47,9 @@ const zh = {
   bulkStart: '批量开机',
   bulkStop: '批量关机',
   bulkRestart: '批量重启',
-  noBulkTerminate: '批量终止不提供，需逐台执行'
+  noBulkTerminate: '批量终止不提供，需逐台执行',
+  lastOpFailed: (msg: string) => `最近操作失败：${msg}`,
+  dismissError: '知道了'
 }
 
 const en: typeof zh = {
@@ -98,7 +100,9 @@ const en: typeof zh = {
   bulkStart: 'Start all',
   bulkStop: 'Stop all',
   bulkRestart: 'Reboot all',
-  noBulkTerminate: 'Bulk terminate isn\'t offered — terminate one at a time'
+  noBulkTerminate: 'Bulk terminate isn\'t offered — terminate one at a time',
+  lastOpFailed: (msg: string) => `Last operation failed: ${msg}`,
+  dismissError: 'Got it'
 }
 
 export default { zh, en }

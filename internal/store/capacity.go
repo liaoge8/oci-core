@@ -14,14 +14,16 @@ import (
 //
 // 数据来自 Oracle 官方的容量报告接口，只读，不创建任何资源。
 type CapacityWatch struct {
-	ID                 string  `json:"id"`
-	AccountID          string  `json:"accountId"`
-	Region             string  `json:"region"`
-	AvailabilityDomain string  `json:"availabilityDomain"`
-	Shape              string  `json:"shape"`
-	Ocpus              float64 `json:"ocpus"`
-	MemoryGB           float64 `json:"memoryGb"`
-	Enabled            bool    `json:"enabled"`
+	ID                 string `json:"id"`
+	AccountID          string `json:"accountId"`
+	Region             string `json:"region"`
+	AvailabilityDomain string `json:"availabilityDomain"`
+	// FaultDomain 是规范故障域名（FAULT-DOMAIN-1/2/3），空串表示整个可用域。
+	FaultDomain string  `json:"faultDomain"`
+	Shape       string  `json:"shape"`
+	Ocpus       float64 `json:"ocpus"`
+	MemoryGB    float64 `json:"memoryGb"`
+	Enabled     bool    `json:"enabled"`
 
 	LastStatus string `json:"lastStatus"`
 	LastCount  int64  `json:"lastCount"`
@@ -38,7 +40,7 @@ type CapacityWatch struct {
 // ErrCapacityWatchNotFound 表示监控项不存在。
 var ErrCapacityWatchNotFound = i18n.Err("store.capacity_watch_missing")
 
-const capacityColumns = `id, account_id, region, availability_domain, shape, ocpus,
+const capacityColumns = `id, account_id, region, availability_domain, fault_domain, shape, ocpus,
 	memory_gb, enabled, last_status, last_count, last_error, last_checked_at,
 	last_changed_at, created_at, updated_at`
 
@@ -48,8 +50,9 @@ func scanCapacity(row interface{ Scan(...any) error }) (*CapacityWatch, error) {
 		enabled                           int
 		checked, changed, created, update int64
 	)
-	err := row.Scan(&w.ID, &w.AccountID, &w.Region, &w.AvailabilityDomain, &w.Shape,
-		&w.Ocpus, &w.MemoryGB, &enabled, &w.LastStatus, &w.LastCount, &w.LastError,
+	err := row.Scan(&w.ID, &w.AccountID, &w.Region, &w.AvailabilityDomain, &w.FaultDomain, &w.Shape,
+		&w.Ocpus, &w.MemoryGB, &enabled, &w.LastStatus, &w.LastCount,
+		&w.LastError,
 		&checked, &changed, &created, &update)
 	if err != nil {
 		return nil, err
@@ -78,14 +81,14 @@ func (s *Store) CreateCapacityWatch(ctx context.Context, w CapacityWatch) (*Capa
 
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO capacity_watches
-			(id, account_id, region, availability_domain, shape, ocpus, memory_gb,
-			 enabled, last_status, last_count, last_error, last_checked_at,
+			(id, account_id, region, availability_domain, fault_domain, shape, ocpus,
+			 memory_gb, enabled, last_status, last_count, last_error, last_checked_at,
 			 last_changed_at, created_at, updated_at)
-		VALUES (?,?,?,?,?,?,?,1,'',0,'',0,0,?,?)
-		ON CONFLICT(account_id, availability_domain, shape, ocpus, memory_gb)
+		VALUES (?,?,?,?,?,?,?,?,1,'',0,'',0,0,?,?)
+		ON CONFLICT(account_id, availability_domain, shape, ocpus, memory_gb, fault_domain)
 		DO UPDATE SET enabled = 1, updated_at = excluded.updated_at`,
-		w.ID, w.AccountID, w.Region, w.AvailabilityDomain, w.Shape, w.Ocpus, w.MemoryGB,
-		now, now)
+		w.ID, w.AccountID, w.Region, w.AvailabilityDomain, w.FaultDomain, w.Shape,
+		w.Ocpus, w.MemoryGB, now, now)
 	if err != nil {
 		return nil, fmt.Errorf("store: 创建容量监控失败: %w", err)
 	}
@@ -93,8 +96,8 @@ func (s *Store) CreateCapacityWatch(ctx context.Context, w CapacityWatch) (*Capa
 	row := s.db.QueryRowContext(ctx, `
 		SELECT `+capacityColumns+` FROM capacity_watches
 		WHERE account_id = ? AND availability_domain = ? AND shape = ?
-		  AND ocpus = ? AND memory_gb = ?`,
-		w.AccountID, w.AvailabilityDomain, w.Shape, w.Ocpus, w.MemoryGB)
+		  AND ocpus = ? AND memory_gb = ? AND fault_domain = ?`,
+		w.AccountID, w.AvailabilityDomain, w.Shape, w.Ocpus, w.MemoryGB, w.FaultDomain)
 	got, err := scanCapacity(row)
 	if err != nil {
 		return nil, fmt.Errorf("store: 读取容量监控失败: %w", err)

@@ -5,9 +5,9 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useStore } from '@/store'
 import { acctColor, countUp, shortRegion, pct } from '@/lib/format'
-import { accountStatusText, relativeTime } from '@/lib/adapt'
+import { accountStatusText, relativeTime, shortFd, fdLabel } from '@/lib/adapt'
 import { actionLabel, auditTarget, isRoutineAction } from '@/lib/audit'
-import { insights, hunt as huntApi, type AuditEntryDTO, type HuntTaskDTO } from '@/api'
+import { insights, hunt as huntApi, capacity as capApi, type AuditEntryDTO, type HuntTaskDTO, type CapacityWatchDTO } from '@/api'
 import { now } from '@/lib/clock'
 import QuotaMeter from '@/components/QuotaMeter.vue'
 import SectionCard from '@/components/SectionCard.vue'
@@ -69,6 +69,13 @@ onMounted(async () => {
   } catch {
     // 同上。没有守候任务时这张卡整个不渲染。
   }
+  try {
+    // 容量监控的有货状态也要进"需要注意的"：哪个容错域有货是用户最想
+    // 一眼看到的事，藏在容量页里等于没有。
+    capWatches.value = (await capApi.list()).watches
+  } catch {
+    // 读不到就不显示这一项，不影响其余部分。
+  }
 })
 
 // 数据到齐后重新跑一次 count-up，否则首屏骨架期间会停在 0。
@@ -122,13 +129,13 @@ const hiddenQuotaAccounts = computed(() =>
 )
 
 const kpis = computed(() => [
-  { key: 'accounts', label: t.overviewHunt.ov.kpiAccounts, value: String(live.value[0]), sub: accountSummary.value, tone: 'var(--text-primary)' },
-  { key: 'instances', label: t.overviewHunt.ov.kpiInstances, value: String(live.value[1]), sub: t.overviewHunt.ov.kpiRegions(shownRegions.value.length), tone: 'var(--text-primary)' },
-  { key: 'running', label: t.overviewHunt.ov.kpiRunning, value: String(live.value[2]), sub: t.overviewHunt.ov.kpiStopped(totals.value[1] - totals.value[2]), tone: 'var(--success)' },
+  { key: 'accounts', label: t.overviewHunt.ov.kpiAccounts, value: String(live.value[0]), sub: accountSummary.value, tone: 'var(--text-primary)', to: '/accounts' },
+  { key: 'instances', label: t.overviewHunt.ov.kpiInstances, value: String(live.value[1]), sub: t.overviewHunt.ov.kpiRegions(shownRegions.value.length), tone: 'var(--text-primary)', to: '/instances' },
+  { key: 'running', label: t.overviewHunt.ov.kpiRunning, value: String(live.value[2]), sub: t.overviewHunt.ov.kpiStopped(totals.value[1] - totals.value[2]), tone: 'var(--success)', to: '/instances' },
   // 这张卡原来叫"同步状态"，值却是 SSE 连接的通断——两件事混在一格里，
   // 谁都看不懂它在说什么。现在标题说的就是那个值本身，上次同步降到副行。
   { key: 'live', label: t.overviewHunt.ov.kpiLive, value: state.live ? t.overviewHunt.ov.connected : t.overviewHunt.ov.disconnected, sub: syncSummary.value,
-    tone: state.live ? 'var(--success)' : 'var(--warning)' }
+    tone: state.live ? 'var(--success)' : 'var(--warning)', to: undefined as string | undefined }
 ])
 
 interface Alert {
@@ -136,8 +143,43 @@ interface Alert {
   text: string; detail: string; accountId: string; go: () => void
 }
 
+/* ---------- 容量监控的有货提醒 ---------- */
+
+const capWatches = ref<CapacityWatchDTO[]>([])
+
 const alerts = computed<Alert[]>(() => {
   const out: Alert[] = []
+  // 有容量的监控项排在最前：这是好消息，也是最值得点开的一项。
+  // 盯着具体容错域的直接带入创建抽屉（账号、规格、容错域都填好）；
+  // 只盯整个可用域的，先去容量页看分行。
+  capWatches.value
+    .filter(w => w.enabled && w.lastStatus === 'AVAILABLE')
+    .forEach(w => {
+      const a = accountById(w.accountId)
+      const spec = w.ocpus > 0 ? `${w.ocpus} OCPU / ${w.memoryGb} GB` : ''
+      const fd = fdLabel(w.faultDomain)
+      out.push({
+        code: w.faultDomain ? shortFd(w.faultDomain) : t.overviewHunt.ov.capCode,
+        severity: 'info',
+        accountId: w.accountId,
+        text: t.overviewHunt.ov.alertCapacity(a.code, w.shape, spec, fd),
+        detail: `${w.region} · ${w.availabilityDomainShort}`,
+        go: () => {
+          if (w.faultDomain) {
+            openDrawer({
+              kind: 'create-instance',
+              preset: {
+                accountId: w.accountId, shape: w.shape,
+                ocpus: w.ocpus || undefined, memoryGb: w.memoryGb || undefined,
+                faultDomain: w.faultDomain
+              }
+            })
+          } else {
+            void router.push('/capacity')
+          }
+        }
+      })
+    })
   shownAccounts.value.filter(a => a.status === 'error').forEach(a => out.push({
     code: '401', severity: 'critical', accountId: a.id,
     text: t.overviewHunt.ov.alertCred(a.alias),
@@ -167,9 +209,9 @@ const alerts = computed<Alert[]>(() => {
 })
 
 const severityTone = (s: Alert['severity']) =>
-  s === 'critical' ? 'var(--danger)' : s === 'info' ? 'var(--info)' : 'var(--warning)'
+  s === 'critical' || s === 'error' ? 'var(--danger)' : s === 'info' ? 'var(--info)' : 'var(--warning)'
 const severityBg = (s: Alert['severity']) =>
-  s === 'critical' ? 'var(--danger-soft)' : s === 'info' ? 'var(--info-soft)' : 'var(--warning-soft)'
+  s === 'critical' || s === 'error' ? 'var(--danger-soft)' : s === 'info' ? 'var(--info-soft)' : 'var(--warning-soft)'
 
 const matrix = computed(() => shownAccounts.value.map(a => ({
   account: a,
@@ -268,15 +310,19 @@ const timeline = computed(() =>
 
     <template v-else>
     <div class="kpis">
-      <div v-for="(k, n) in kpis" :key="k.key" class="card card-pad reveal" :style="{ '--i': n }">
+      <component :is="k.to ? 'button' : 'div'" v-for="(k, n) in kpis" :key="k.key"
+                 class="card card-pad kpi reveal" :class="{ 'is-link': !!k.to }" :style="{ '--i': n }"
+                 @click="k.to ? router.push(k.to) : undefined">
         <p class="kpi__label">{{ k.label }}</p>
-        <p class="kpi__value mono" :style="{ color: k.tone }">{{ k.value }}</p>
+        <!-- 第四张卡的值是词（已连接 / 未连接）不是数字：字号收一档，仍是标题级 -->
+        <p class="kpi__value mono" :class="{ 'kpi__value--text': k.key === 'live' }" :style="{ color: k.tone }">{{ k.value }}</p>
         <p class="kpi__sub">{{ k.sub }}</p>
-      </div>
+      </component>
     </div>
 
-    <!-- 无异常时整块隐藏 -->
-    <section v-if="alerts.length" class="card alerts reveal" style="--i: 2">
+    <!-- 无异常时整块隐藏；有 critical / error 时整张卡变红 banner -->
+    <section v-if="alerts.length" class="card alerts reveal" style="--i: 2"
+             :class="{ 'is-critical': alerts.some(a => a.severity === 'critical' || a.severity === 'error') }">
       <header class="alerts__head">
         <span class="alerts__dot" />
         <h2 class="t-lg alerts__title">{{ t.overviewHunt.ov.attention }}</h2>
@@ -374,8 +420,13 @@ const timeline = computed(() =>
 
 <style scoped>
 .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+/* 可点的 KPI（草图里 KPI 就是跳转按钮）：button 元素要清掉默认样式，悬停描边加深。 */
+.kpi { text-align: left; font-family: inherit; }
+.kpi.is-link { cursor: pointer; }
+.kpi.is-link:hover { border-color: var(--border-strong); }
 .kpi__label { margin: 0; font-size: 12px; color: var(--text-secondary); }
-.kpi__value { margin: 4px 0 0; font-size: 40px; line-height: 48px; font-weight: 600; }
+.kpi__value { margin: 4px 0 0; font-size: 44px; line-height: 52px; font-weight: 700; }
+.kpi__value--text { font-size: 26px; }
 .kpi__sub { margin: 0; font-size: 12px; color: var(--text-tertiary); }
 
 /* 骨架：与 KPI 卡、左右两列卡片同形，数据到了原地替换 */
@@ -386,6 +437,10 @@ const timeline = computed(() =>
 .sk-card__body .skeleton { height: 12px; }
 
 .alerts { margin-top: 24px; overflow: hidden; }
+/* 有 critical / error：整张卡红边 + 红底标题栏，异常一眼可见 */
+.alerts.is-critical { border-color: var(--danger); }
+.alerts.is-critical .alerts__head { background: var(--danger-soft); border-bottom-color: var(--danger); }
+.alerts.is-critical .alerts__dot { background: var(--danger); }
 .alerts__head { display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-bottom: 1px solid var(--border-subtle); }
 .alerts__dot { width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--warning); }
 .alerts__title { margin: 0; font-weight: 600; }
@@ -449,5 +504,13 @@ const timeline = computed(() =>
 @media (max-width: 1279px) {
   .kpis { grid-template-columns: repeat(2, 1fr); }
   .grid-6-4 { grid-template-columns: 1fr; }
+}
+
+/* 移动端：40px 的 KPI 数字在两列卡片里放不下，改 28px；
+   时间线里的日期列（132px）会吃掉一半行宽，隐藏它（结果列保留）。 */
+@media (max-width: 767px) {
+  .kpi__value { font-size: 28px; line-height: 36px; }
+  .kpi__value--text { font-size: 20px; line-height: 36px; }
+  .tl__at { display: none; }
 }
 </style>

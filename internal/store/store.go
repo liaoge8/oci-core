@@ -137,6 +137,94 @@ func migrate(db *sql.DB) error {
 			return fmt.Errorf("store: 执行迁移失败 (%s): %w", stmt, err)
 		}
 	}
+	// 唯一键的变更走不了上面的 ALTER TABLE 循环，见下。
+	return migrateCapacityWatchFaultDomain(db)
+}
+
+// migrateCapacityWatchFaultDomain 给已有的 capacity_watches 表补 fault_domain 列，
+// 并把唯一键从（账号 × 可用域 × 规格）扩成（含故障域）。
+//
+// SQLite 改不了已有的 UNIQUE 约束，只能重建表：建新表 → 拷数据 → 删旧表 → 改名，
+// 全程一个事务。已有行的 fault_domain 填空串，含义与以前完全一致（整个可用域），
+// 旧监控项不受影响；新库在建表时就已经是新结构，这里直接跳过。
+// 拷数据用 INSERT OR IGNORE 是防重入的双保险：正常流程里旧表主键唯一，
+// 不会触发；万一中途失败重试，也不会因为主键冲突把迁移卡死。
+func migrateCapacityWatchFaultDomain(db *sql.DB) error {
+	var tableSQL string
+	err := db.QueryRow(`SELECT sql FROM sqlite_master
+		WHERE type = 'table' AND name = 'capacity_watches'`).Scan(&tableSQL)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("store: 读取 capacity_watches 结构失败: %w", err)
+	}
+	if strings.Contains(tableSQL, "fault_domain") {
+		return nil
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("store: 开启故障域迁移事务失败: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // 提交成功后回滚是无操作
+	exec := func(stmt string) error {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("store: 故障域迁移失败 (%s): %w", stmt, err)
+		}
+		return nil
+	}
+	// 旧库崩在半路可能留下一张半成品的新表，先清掉再重建。
+	if err := exec(`DROP TABLE IF EXISTS capacity_watches_new`); err != nil {
+		return err
+	}
+	// 与 schema 里的 capacity_watches 定义保持一致。
+	if err := exec(`CREATE TABLE capacity_watches_new (
+    id            TEXT PRIMARY KEY,
+    account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    region        TEXT NOT NULL,
+    availability_domain TEXT NOT NULL,
+    fault_domain  TEXT NOT NULL DEFAULT '',
+    shape         TEXT NOT NULL,
+    ocpus         REAL NOT NULL DEFAULT 0,
+    memory_gb     REAL NOT NULL DEFAULT 0,
+    enabled       INTEGER NOT NULL DEFAULT 1,
+    last_status   TEXT NOT NULL DEFAULT '',
+    last_count    INTEGER NOT NULL DEFAULT 0,
+    last_error    TEXT NOT NULL DEFAULT '',
+    last_checked_at INTEGER NOT NULL DEFAULT 0,
+    last_changed_at INTEGER NOT NULL DEFAULT 0,
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL,
+    UNIQUE(account_id, availability_domain, shape, ocpus, memory_gb, fault_domain)
+)`); err != nil {
+		return err
+	}
+	if err := exec(`INSERT OR IGNORE INTO capacity_watches_new
+		(id, account_id, region, availability_domain, fault_domain, shape, ocpus,
+		 memory_gb, enabled, last_status, last_count, last_error, last_checked_at,
+		 last_changed_at, created_at, updated_at)
+		SELECT id, account_id, region, availability_domain, '', shape, ocpus,
+		 memory_gb, enabled, last_status, last_count, last_error, last_checked_at,
+		 last_changed_at, created_at, updated_at
+		FROM capacity_watches`); err != nil {
+		return err
+	}
+	if err := exec(`DROP TABLE capacity_watches`); err != nil {
+		return err
+	}
+	if err := exec(`ALTER TABLE capacity_watches_new RENAME TO capacity_watches`); err != nil {
+		return err
+	}
+	// 删表会连带删掉它上面的索引，schema 里的 CREATE INDEX 要到下次启动
+	// 才跑，这里直接补上，免得本轮启动后少一个索引。
+	if err := exec(`CREATE INDEX IF NOT EXISTS idx_capacity_enabled
+		ON capacity_watches(enabled, last_checked_at)`); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: 提交故障域迁移失败: %w", err)
+	}
 	return nil
 }
 
@@ -316,6 +404,8 @@ CREATE TABLE IF NOT EXISTS capacity_watches (
     region        TEXT NOT NULL,
     -- 完整可用域名，不是 AD-1 这种显示用的简写。
     availability_domain TEXT NOT NULL,
+    -- 规范故障域名（FAULT-DOMAIN-1/2/3），空串表示整个可用域。
+    fault_domain  TEXT NOT NULL DEFAULT '',
     shape         TEXT NOT NULL,
     ocpus         REAL NOT NULL DEFAULT 0,
     memory_gb     REAL NOT NULL DEFAULT 0,
@@ -332,7 +422,7 @@ CREATE TABLE IF NOT EXISTS capacity_watches (
 
     created_at    INTEGER NOT NULL,
     updated_at    INTEGER NOT NULL,
-    UNIQUE(account_id, availability_domain, shape, ocpus, memory_gb)
+    UNIQUE(account_id, availability_domain, shape, ocpus, memory_gb, fault_domain)
 );
 CREATE INDEX IF NOT EXISTS idx_capacity_enabled ON capacity_watches(enabled, last_checked_at);
 

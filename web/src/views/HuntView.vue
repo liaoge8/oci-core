@@ -174,7 +174,70 @@ function openInstance(id: string) {
                   :action-label="t.overviewHunt.hunt.newTask"
                   @action="openDrawer({ kind: 'create-instance' })" />
 
-      <div v-for="(tk, n) in tasks" v-else :key="tk.id" class="task reveal" :style="{ '--i': Math.min(n, 8) }">
+      <template v-else>
+      <!-- 桌面端表格：草图里的列。手机上改用下面的卡片。 -->
+      <div class="hunt-table-wrap">
+        <table class="htable">
+          <thead>
+            <tr>
+              <th>{{ t.overviewHunt.hunt.colTask }}</th>
+              <th>{{ t.overviewHunt.hunt.colAccount }}</th>
+              <th>{{ t.overviewHunt.hunt.colShape }}</th>
+              <th>{{ t.overviewHunt.hunt.colInterval }}</th>
+              <th>{{ t.overviewHunt.hunt.colAttempts }}</th>
+              <th>{{ t.overviewHunt.hunt.colState }}</th>
+              <th>{{ t.overviewHunt.hunt.colLast }}</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="tk in tasks" :key="tk.id">
+              <td>
+                <span class="mono td-main">{{ tk.name }}</span>
+                <span class="td-sub">{{ expiryText(tk) }} · {{ tk.precheckCapacity ? t.overviewHunt.hunt.precheck : t.overviewHunt.hunt.noPrecheck }}</span>
+              </td>
+              <td>
+                <AccountChip :account="accountById(tk.accountId)" />
+                <span class="td-sub mono">{{ tk.region }}</span>
+                <span v-if="tk.lastAd" class="td-sub mono">{{ shortAd(tk.lastAd) }}</span>
+              </td>
+              <td>
+                <span class="mono td-main small">{{ shapeText(tk) }}</span>
+              </td>
+              <td>
+                <span class="mono">{{ t.overviewHunt.hunt.every(tk.intervalSeconds) }}</span>
+              </td>
+              <td><span class="mono td-attempts">{{ tk.attempts }}</span> <span class="td-sub">{{ t.overviewHunt.hunt.attemptsUnit }}</span></td>
+              <td>
+                <span class="t-xs td-state" :style="{ color: STATE_TONE[tk.state] }">
+                  ● {{ t.overviewHunt.hunt.state[tk.state] ?? tk.state }}
+                </span>
+                <span v-if="tk.state === 'running'" class="td-sub mono">{{ countdown(tk) }}</span>
+              </td>
+              <td>
+                <span v-if="tk.lastError" class="t-xs td-last" :title="tk.lastClass">
+                  {{ classLabel(tk.lastClass) }} — {{ tk.lastError }}
+                </span>
+                <span v-else class="t-xs dim-3">—</span>
+              </td>
+              <td>
+                <div class="row-actions">
+                  <button v-if="tk.state === 'succeeded' && tk.instanceId" class="btn btn--xs btn--primary"
+                          @click="openInstance(tk.instanceId)">{{ t.common.viewInstance }}</button>
+                  <button v-if="tk.state === 'running' || tk.state === 'paused'" class="btn btn--xs"
+                          @click="toggle(tk)">
+                    {{ tk.state === 'running' ? t.overviewHunt.hunt.pause : t.overviewHunt.hunt.resume }}
+                  </button>
+                  <button class="btn btn--xs btn--warning" @click="remove(tk)">{{ t.common.delete }}</button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="task-list">
+      <div v-for="(tk, n) in tasks" :key="tk.id" class="task reveal" :style="{ '--i': Math.min(n, 8) }">
         <span class="task__bar" :style="{ background: acctColor(accountById(tk.accountId).colorIndex) }" />
 
         <div class="task__main">
@@ -225,12 +288,35 @@ function openInstance(id: string) {
           <button class="btn btn--xs btn--warning" @click="remove(tk)">{{ t.common.delete }}</button>
         </div>
       </div>
+      </div>
+      </template>
     </SectionCard>
   </div>
 </template>
 
 <style scoped>
 .warn-box { margin-bottom: 14px; }
+
+/* 桌面端表格：草图里的列。手机上隐藏，改用卡片。 */
+.hunt-table-wrap { overflow-x: auto; }
+.htable { width: 100%; border-collapse: collapse; }
+.htable th {
+  font-size: 12.5px; font-weight: 600; color: var(--text-secondary); text-align: left;
+  padding: 12px 16px; border-bottom: 1px solid var(--border-default);
+  background: var(--bg-inset); white-space: nowrap;
+}
+.htable td { padding: 13px 16px; vertical-align: middle; font-size: 14px; }
+.htable tbody tr + tr td { border-top: 1px solid var(--border-subtle); }
+.htable tbody tr:hover td { background: var(--bg-hover); }
+.td-main { font-weight: 700; word-break: break-all; display: block; }
+.td-main.small { font-size: 13px; }
+.td-sub { display: block; font-size: 12.5px; color: var(--text-secondary); margin-top: 2px; word-break: break-all; }
+.td-sub.mono { font-size: 12px; }
+.td-attempts { font-size: 18px; font-weight: 600; }
+.td-state { font-weight: 600; white-space: nowrap; display: block; }
+.td-last { display: block; max-width: 280px; word-break: break-word; }
+.row-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.task-list { display: none; }
 
 .task {
   position: relative;
@@ -262,5 +348,14 @@ function openInstance(id: string) {
   gap: 8px;
   flex-shrink: 0;
   padding-top: 2px;
+}
+
+/* 移动端：操作按钮（倒计时 + 暂停 + 删除）不换行会把任务名挤没，
+   让按钮组另起一行右对齐。 */
+@media (max-width: 767px) {
+  .hunt-table-wrap { display: none; }
+  .task-list { display: block; }
+  .task { flex-wrap: wrap; }
+  .task__right { flex-basis: 100%; justify-content: flex-end; padding-top: 0; }
 }
 </style>

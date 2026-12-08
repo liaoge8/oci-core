@@ -1993,4 +1993,9 @@ watch(active, tab => {
 .res-target { display: inline-flex !important; align-items: center; gap: 6px; overflow: hidden; }
 .res-target__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .res-acts { display: flex; align-items: center; justify-content: flex-end; gap: 6px; overflow: visible !important; }
+
+/* 移动端：同 ResourcesView，表格按内容定宽，随卡片横向滚动。 */
+@media (max-width: 767px) {
+  .head, .row { width: max-content; min-width: 100%; }
+}
 </style>

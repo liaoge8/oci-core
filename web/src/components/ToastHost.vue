@@ -84,4 +84,9 @@ async function onCopy() {
 .toast__cmd-action { font-size: 11px; color: var(--accent); }
 .toast__link { display: inline-block; margin-top: 8px; font-size: 12px; color: var(--accent); text-decoration: none; }
 .toast__link:hover { text-decoration: underline; }
+
+/* 356px 的 Toast 在 390px 屏上左右只剩 10px，360px 的屏直接溢出 */
+@media (max-width: 767px) {
+  .toast { right: 16px; bottom: 16px; width: calc(100vw - 32px); }
+}
 </style>

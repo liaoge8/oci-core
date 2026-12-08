@@ -718,4 +718,9 @@ const currencyLabel = (c: string) => (c && c !== '—' ? ' · ' + c : '')
 @media (max-width: 900px) {
   .acct__last, .acct__region { display: none; }
 }
+
+/* 移动端：分项卡片 min-width 300px 在 278px 内容区里会顶出卡片 */
+@media (max-width: 767px) {
+  .split { min-width: 0; }
+}
 </style>

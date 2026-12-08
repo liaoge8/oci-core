@@ -163,15 +163,6 @@ function revokeAll() {
   })
 }
 
-/* ---------- 外观 ---------- */
-
-const accents = computed(() => [
-  { key: 'cyan', label: t.settingsPage.accentDefault, hex: '#22D3EE', note: t.settingsPage.accentCyanNote },
-  { key: 'sky', label: 'sky', hex: '#38BDF8', note: t.settingsPage.accentSkyNote },
-  { key: 'emerald', label: 'emerald', hex: '#34D399', note: t.settingsPage.accentEmeraldNote },
-  { key: 'violet', label: 'violet', hex: '#A78BFA', note: t.settingsPage.accentVioletNote }
-])
-
 /* ---------- 语言 ---------- */
 
 const languageGroups = [{ label: '', options: LOCALES.map(l => ({ value: l.value, label: l.label })) }]
@@ -470,6 +461,18 @@ watch(active, tab => { if (tab === 'audit') void loadAudit() })
           <button class="btn btn--danger mt-10" @click="revokeAll">{{ t.settingsPage.revokeButton }}</button>
         </div>
       </SectionCard>
+
+      <!-- 草图里的备份提醒：导出 / 恢复还没有后端接口，这里只放提醒，
+           不摆点下去没反应的按钮。 -->
+      <SectionCard :title="t.settingsPage.backup" class="mt">
+        <div class="pad backup">
+          <span class="backup__ic" aria-hidden="true">!</span>
+          <div>
+            <p class="t-sm backup__title">{{ t.settingsPage.backupTitle }}</p>
+            <p class="t-xs dim backup__body">{{ t.settingsPage.backupBody }}</p>
+          </div>
+        </div>
+      </SectionCard>
     </template>
 
     <SectionCard v-else-if="active === 'policy'" :title="t.settingsPage.dangerOps"
@@ -567,23 +570,21 @@ watch(active, tab => { if (tab === 'audit') void loadAudit() })
         </div>
       </SectionCard>
       <SectionCard :title="t.settingsPage.themeDensity" class="mt">
-        <SwitchRow :model-value="state.theme === 'dark'" :title="t.settingsPage.darkTheme" :sub="t.settingsPage.darkThemeSub"
-                   :value="state.theme === 'dark' ? 'Dark' : 'Light'"
-                   @update:model-value="state.theme = state.theme === 'dark' ? 'light' : 'dark'" />
         <SwitchRow :model-value="state.density === 'compact'" :title="t.settingsPage.compact" :sub="t.settingsPage.compactSub"
                    :value="state.density === 'comfy' ? '56px' : '44px'"
                    @update:model-value="state.density = state.density === 'comfy' ? 'compact' : 'comfy'" />
         <SwitchRow v-model="state.options.reduceMotion" :title="t.settingsPage.reduceMotion" :sub="t.settingsPage.reduceMotionSub" />
       </SectionCard>
+      <!-- 外观已固定：暖灰纸面 + 焦橙单主色，全站统一。深色主题与多强调色
+           已随 redesign 退役，这里只展示当前值，不再提供切换。 -->
       <SectionCard :title="t.settingsPage.accent" :note="t.settingsPage.accentNote" class="mt">
-        <button v-for="a in accents" :key="a.key" class="row cols-accent accent"
-                :class="{ 'is-picked': state.accentName === a.key }" @click="state.accentName = a.key">
-          <span class="acct-bar" :style="{ background: a.hex }" />
-          <span class="t-xs">{{ a.label }}</span>
-          <span class="mono t-xs" :style="{ color: a.hex }">{{ a.hex }}</span>
-          <span class="t-xs dim">{{ a.note }}</span>
-          <span class="t-xs" :style="{ color: 'var(--accent)' }">{{ state.accentName === a.key ? t.settingsPage.current : '' }}</span>
-        </button>
+        <div class="row cols-accent accent accent--fixed">
+          <span class="acct-bar" style="background: var(--accent)" />
+          <span class="t-xs">{{ t.settingsPage.accentDefault }}</span>
+          <span class="mono t-xs" style="color: var(--accent)">#F73B20</span>
+          <span class="t-xs dim">{{ t.settingsPage.accentFixedNote }}</span>
+          <span class="t-xs" style="color: var(--accent)">{{ t.settingsPage.current }}</span>
+        </div>
       </SectionCard>
     </template>
 
@@ -655,6 +656,16 @@ watch(active, tab => { if (tab === 'audit') void loadAudit() })
 .privacy-note p { margin: 0 0 8px; line-height: 1.8; }
 .privacy-note p:last-child { margin-bottom: 0; }
 
+/* 备份提醒：琥珀色图标块 + 标题 + 说明，与草图一致。 */
+.backup { display: flex; gap: 12px; align-items: flex-start; }
+.backup__ic {
+  flex: 0 0 auto; width: 30px; height: 30px; border-radius: 9px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--warning-soft); color: var(--warning); font-size: 16px; font-weight: 700;
+}
+.backup__title { margin: 0; font-weight: 600; }
+.backup__body { margin: 4px 0 0; line-height: 1.7; }
+
 .chk { display: flex; align-items: center; gap: 16px; padding: 14px 16px; }
 .chk__text { flex: 1 1 auto; min-width: 0; }
 .chk__title { font-size: 13px; font-weight: 600; }
@@ -691,6 +702,8 @@ watch(active, tab => { if (tab === 'audit') void loadAudit() })
 .row .btn { justify-self: end; }
 .accent { width: 100%; border: 0; border-bottom: 1px solid var(--border-subtle); background: transparent; color: inherit; cursor: pointer; text-align: left; }
 .accent.is-picked { background: var(--accent-soft); }
+/* 固定外观行：不是按钮，不可点 */
+.accent--fixed { cursor: default; background: var(--accent-soft); }
 .cols-accent { grid-template-columns: 150px 110px 1fr 60px; }
 .cols-audit { grid-template-columns: 150px 110px 70px minmax(130px, 1fr) minmax(120px, 1fr) 110px 70px; }
 
@@ -704,6 +717,11 @@ watch(active, tab => { if (tab === 'audit') void loadAudit() })
   display: flex;
   gap: 8px;
   margin-bottom: 12px;
+}
+
+/* 移动端：同 ResourcesView，表格按内容定宽，随卡片横向滚动。 */
+@media (max-width: 767px) {
+  .head, .row { width: max-content; min-width: 100%; }
 }
 
 </style>

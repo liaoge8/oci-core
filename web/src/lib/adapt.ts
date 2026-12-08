@@ -80,6 +80,21 @@ export function shortAd(availabilityDomain: string): string {
 }
 
 /**
+ * 容错域简写：OCI 的 FAULT-DOMAIN-1 → FD-1。界面上一律用 FD-1/2/3，
+ * 调接口时用完整名。空串表示"整个可用域"，不映射成 FD。
+ */
+export function shortFd(faultDomain: string): string {
+  if (!faultDomain) return ''
+  const match = /FAULT-DOMAIN-?(\d+)$/i.exec(faultDomain)
+  return match ? `FD-${match[1]}` : faultDomain
+}
+
+/** 容错域的人话标签：空串是"全部容错域"，不是缺数据。 */
+export function fdLabel(faultDomain: string | undefined | null): string {
+  return faultDomain ? shortFd(faultDomain) : t.adapt.fdAll
+}
+
+/**
  * 账号连通性状态：后端只有三态，前端多一个 disabled。
  * 禁用优先于校验结果——一个被禁用的账号即使凭据有效也不该显示成绿灯。
  */
@@ -326,6 +341,8 @@ export function toInstance(dto: InstanceDTO): Instance {
     // 完整 AD 名（xxxx:US-SANJOSE-1-AD-1）。ad 是给人看的简写，
     // 拿它去调 OCI 接口会静默筛不到任何东西——没有报错，只是空列表。
     adFull: dto.availabilityDomain,
+    /** 容错域完整名（FAULT-DOMAIN-1）。空串表示后端没给。 */
+    faultDomain: dto.faultDomain ?? '',
     shape: dto.shape,
     ocpu: dto.ocpus,
     memGb: dto.memoryGb,

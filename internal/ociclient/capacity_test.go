@@ -137,3 +137,165 @@ func TestCapacityErrorTextNamesMissingPolicy(t *testing.T) {
 		t.Errorf("无权限的提示里应包含所需策略，实际 %q", got)
 	}
 }
+
+// TestNormalizeFaultDomain 锁住故障域的输入口径：只认三个规范名，
+// 其余值必须被调用方拒绝，不能静默当成自动。
+func TestNormalizeFaultDomain(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"", "", true},
+		{"   ", "", true},
+		{"FAULT-DOMAIN-1", FaultDomain1, true},
+		{"fault-domain-2", FaultDomain2, true},
+		{" Fault-Domain-3 ", FaultDomain3, true},
+		{"FD-1", "", false},
+		{"FAULT-DOMAIN-4", "", false},
+		{"AD-1", "", false},
+	}
+	for _, c := range cases {
+		got, ok := NormalizeFaultDomain(c.in)
+		if got != c.want || ok != c.ok {
+			t.Errorf("NormalizeFaultDomain(%q) = %q, %v，期望 %q, %v", c.in, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// TestFaultDomainReportHelpers 锁住按故障域取状态/数量与逐行展开。
+func TestFaultDomainReportHelpers(t *testing.T) {
+	const shape = "VM.Standard.A1.Flex"
+	r := &CapacityReport{ShapeAvailabilities: []CapacityShapeAvailability{
+		{InstanceShape: shape, FaultDomain: FaultDomain3, AvailabilityStatus: CapacityAvailable, AvailableCount: 7},
+		{InstanceShape: shape, FaultDomain: FaultDomain1, AvailabilityStatus: CapacityOutOfHost, AvailableCount: 0},
+		{InstanceShape: shape, FaultDomain: FaultDomain2, AvailabilityStatus: CapacityHardwareNotSupported, AvailableCount: 0},
+		{InstanceShape: "VM.Standard.E2.1.Micro", FaultDomain: FaultDomain1, AvailabilityStatus: CapacityAvailable},
+	}}
+	if got := r.StatusOfFD(shape, FaultDomain3); got != CapacityAvailable {
+		t.Errorf("FD-3 状态 = %q，期望 AVAILABLE", got)
+	}
+	if got := r.CountOfFD(shape, FaultDomain3); got != 7 {
+		t.Errorf("FD-3 数量 = %d，期望 7", got)
+	}
+	if got := r.StatusOfFD(shape, "FAULT-DOMAIN-9"); got != "" {
+		t.Errorf("不存在的故障域应返回空串，实际 %q", got)
+	}
+	rows := r.FaultDomainAvailabilities(shape)
+	if len(rows) != 3 {
+		t.Fatalf("逐行展开应返回 3 行，实际 %d", len(rows))
+	}
+	for i, want := range []string{FaultDomain1, FaultDomain2, FaultDomain3} {
+		if rows[i].FaultDomain != want {
+			t.Errorf("第 %d 行故障域 = %q，期望 %q（应按域名排序）", i, rows[i].FaultDomain, want)
+		}
+	}
+	var nilReport *CapacityReport
+	if nilReport.StatusOfFD(shape, FaultDomain1) != "" || nilReport.CountOfFD(shape, FaultDomain1) != 0 {
+		t.Error("nil 报告的 FD 查询应返回零值")
+	}
+	if nilReport.FaultDomainAvailabilities(shape) != nil {
+		t.Error("nil 报告的逐行展开应返回 nil")
+	}
+}
+
+// TestHasFaultDomainRows 锁住「分行」的判定：只有 faultDomain 非空的行才算。
+//
+// 实测里不带 faultDomain 的查询只回一行且 faultDomain 为空；把它当分行用，
+// 「全部」视图就只剩一行没标签的「有容量」。
+func TestHasFaultDomainRows(t *testing.T) {
+	const shape = "VM.Standard.A1.Flex"
+	perFD := &CapacityReport{ShapeAvailabilities: []CapacityShapeAvailability{
+		{InstanceShape: shape, FaultDomain: FaultDomain1, AvailabilityStatus: CapacityAvailable},
+	}}
+	singleBlank := &CapacityReport{ShapeAvailabilities: []CapacityShapeAvailability{
+		{InstanceShape: shape, FaultDomain: "", AvailabilityStatus: CapacityAvailable},
+	}}
+	otherShape := &CapacityReport{ShapeAvailabilities: []CapacityShapeAvailability{
+		{InstanceShape: "VM.Standard.E2.1.Micro", FaultDomain: FaultDomain1, AvailabilityStatus: CapacityAvailable},
+	}}
+	if !perFD.HasFaultDomainRows(shape) {
+		t.Error("带 faultDomain 的行应判定为分行")
+	}
+	if singleBlank.HasFaultDomainRows(shape) {
+		t.Error("只有空 faultDomain 的单行不应判定为分行")
+	}
+	if otherShape.HasFaultDomainRows(shape) {
+		t.Error("别的规格的行不应算作该规格的分行")
+	}
+	var nilReport *CapacityReport
+	if nilReport.HasFaultDomainRows(shape) {
+		t.Error("nil 报告不应判定为分行")
+	}
+}
+
+// TestMergeFaultDomainRows 锁住逐域补查的拼合：三份报告各取一行，按 FD 排序，
+// 缺行的报告跳过不补空行。
+func TestMergeFaultDomainRows(t *testing.T) {
+	const shape = "VM.Standard.A1.Flex"
+	mk := func(fd, status string, count int64) *CapacityReport {
+		return &CapacityReport{ShapeAvailabilities: []CapacityShapeAvailability{
+			{InstanceShape: shape, FaultDomain: fd, AvailabilityStatus: status, AvailableCount: count},
+		}}
+	}
+	rows := MergeFaultDomainRows(shape,
+		mk(FaultDomain3, CapacityAvailable, 2),
+		mk(FaultDomain1, CapacityOutOfHost, 0),
+		mk(FaultDomain2, CapacityAvailable, 5),
+	)
+	if len(rows) != 3 {
+		t.Fatalf("应拼出 3 行，实际 %d", len(rows))
+	}
+	for i, want := range []string{FaultDomain1, FaultDomain2, FaultDomain3} {
+		if rows[i].FaultDomain != want {
+			t.Errorf("第 %d 行故障域 = %q，期望 %q", i, rows[i].FaultDomain, want)
+		}
+	}
+	if rows[1].AvailableCount != 5 {
+		t.Errorf("FD-2 数量 = %d，期望 5", rows[1].AvailableCount)
+	}
+	// 缺一行：只返回拿到的行，不补空行。
+	rows = MergeFaultDomainRows(shape, mk(FaultDomain1, CapacityAvailable, 1), nil,
+		&CapacityReport{ShapeAvailabilities: []CapacityShapeAvailability{
+			{InstanceShape: "VM.Standard.E2.1.Micro", FaultDomain: FaultDomain2, AvailabilityStatus: CapacityAvailable},
+		}})
+	if len(rows) != 1 || rows[0].FaultDomain != FaultDomain1 {
+		t.Errorf("缺行时应只返回拿到的行，实际 %+v", rows)
+	}
+	if got := MergeFaultDomainRows(shape); len(got) != 0 {
+		t.Errorf("没有报告时应返回空，实际 %+v", got)
+	}
+}
+
+// TestListFaultDomainsHitsIdentityAPI 锁住故障域列表的请求目标与参数。
+func TestListFaultDomainsHitsIdentityAPI(t *testing.T) {
+	var gotPath, gotCompartment string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.EscapedPath()
+		gotCompartment = r.URL.Query().Get("compartmentId")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"name":"FAULT-DOMAIN-1"},{"name":"FAULT-DOMAIN-2"},{"name":"FAULT-DOMAIN-3"}]`))
+	}))
+	defer srv.Close()
+
+	target, _ := url.Parse(srv.URL)
+	creds := testCreds(t, testKey(t))
+	c, err := New(creds, WithHTTPClient(&http.Client{Transport: redirectTransport{target}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ad := "xxxx:AP-SINGAPORE-1-AD-1"
+	fds, err := c.ListFaultDomains(context.Background(), "ap-singapore-1", ad, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fds) != 3 || fds[0].Name != FaultDomain1 || fds[2].Name != FaultDomain3 {
+		t.Errorf("故障域列表 = %+v，期望 FD-1/2/3", fds)
+	}
+	if gotCompartment != creds.TenancyOCID {
+		t.Errorf("compartmentId 应为租户 OCID %q，实际 %q", creds.TenancyOCID, gotCompartment)
+	}
+	if !strings.Contains(gotPath, "/availabilityDomains/") || !strings.HasSuffix(gotPath, "/faultDomains") {
+		t.Errorf("请求路径 = %q，期望 /availabilityDomains/{ad}/faultDomains", gotPath)
+	}
+}

@@ -296,6 +296,34 @@ export interface BootVolumeDTO {
   timeCreated: string
 }
 
+/** 卷备份：引导卷与数据盘共用。bootVolumeId / volumeId 只其一有值。 */
+export interface VolumeBackupDTO {
+  id: string
+  displayName: string
+  compartmentId: string
+  bootVolumeId?: string
+  volumeId?: string
+  lifecycleState: string
+  sizeInGBs: number
+  uniqueSizeInGBs: number
+  type: string
+  sourceType: string
+  timeCreated: string
+}
+
+export interface BackupQuotaDTO {
+  used: number
+  limit: number
+  bootBackups: number
+  volumeBackups: number
+}
+
+/** 存储页“备份”标签里的一行：两类备份合在一起列。 */
+export interface AccountBackupDTO extends VolumeBackupDTO {
+  kind: 'boot' | 'volume'
+  volumeName: string
+}
+
 export interface InstanceDetailDTO {
   instance: InstanceDTO
   vnics: VnicInfoDTO[] | null
@@ -750,6 +778,8 @@ export interface CapacityWatchDTO {
   ocpus: number
   memoryGb: number
   enabled: boolean
+  /** 盯的容错域（FAULT-DOMAIN-1/2/3）。空串表示整个可用域。旧后端不下发这个字段。 */
+  faultDomain?: string
   /** AVAILABLE / OUT_OF_HOST_CAPACITY / HARDWARE_NOT_SUPPORTED */
   lastStatus: string
   statusText: string
@@ -761,6 +791,13 @@ export interface CapacityWatchDTO {
   updatedAt: string
 }
 
+/** 容量报告里一个容错域的分行。count 是 Oracle 给的可用数量（可能为 0） */
+export interface CapacityFdRow {
+  faultDomain: string
+  status: string
+  count: number
+}
+
 export interface CapacityProbeRow {
   availabilityDomain: string
   short: string
@@ -768,6 +805,8 @@ export interface CapacityProbeRow {
   statusText: string
   availableCount: number
   error?: string
+  /** 按容错域分行的结果。后端恒返回数组（请求单个域时只含那一个域）。 */
+  faultDomains: CapacityFdRow[]
 }
 
 export interface CapacityProbeResult {
@@ -785,6 +824,13 @@ export interface CapacityProbeInput {
   shape: string
   ocpus?: number
   memoryGb?: number
+  /** 留空表示全部容错域；FAULT-DOMAIN-1/2/3 只查那一个域 */
+  faultDomain?: string
+}
+
+/** GET /api/accounts/{id}/fault-domains 的返回。旧后端没有这个接口时前端退回静态 FD-1/2/3。 */
+export interface FaultDomainsDTO {
+  faultDomains: string[]
 }
 
 /* ---------- 账单 ---------- */

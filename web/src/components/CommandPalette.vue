@@ -95,7 +95,7 @@ function goAccount(id: string) {
   padding-top: 13vh; background: var(--scrim); backdrop-filter: blur(3px);
 }
 .pal {
-  width: 620px; border-radius: var(--radius-xl); border: 1px solid var(--glass-border);
+  width: min(620px, calc(100vw - 24px)); border-radius: var(--radius-xl); border: 1px solid var(--glass-border);
   background: var(--bg-elevated); box-shadow: var(--shadow-4); overflow: hidden;
   animation: rise 200ms var(--ease-decelerate);
 }
@@ -114,4 +114,8 @@ function goAccount(id: string) {
 .pal__sub { font-size: 11px; color: var(--text-tertiary); flex: 1 1 auto; text-align: left; }
 .pal__code { font-size: 11px; font-weight: 600; }
 .pal__empty { padding: 24px 10px; text-align: center; font-size: 12px; color: var(--text-tertiary); }
+
+@media (max-width: 767px) {
+  .scrim { padding-left: 12px; padding-right: 12px; }
+}
 </style>

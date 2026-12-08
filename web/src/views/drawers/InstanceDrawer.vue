@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /** §4.4.3 实例详情抽屉（720）：概览 / 网络 / 存储 / 监控 / 控制台 / 操作记录 */
 import { t, fmtDateTime } from '@/i18n'
-import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useStore } from '@/store'
 import { isTransitional } from '@/lib/lifecycle'
 import { acctColor, byteScale, formatBytes, formatBitRate, formatBits, formatPercent } from '@/lib/format'
-import { relativeTime, instanceUptime, ipv6LeaseHint } from '@/lib/adapt'
+import { relativeTime, instanceUptime, ipv6LeaseHint, shortFd } from '@/lib/adapt'
 import {
   instances as instancesApi, insights, storage, network, errorText,
   type AuditEntryDTO, type InstanceDetailDTO, type MetricsDTO, type InstanceTrafficDTO
@@ -36,7 +36,7 @@ const MetricChart = defineAsyncComponent(() => import('@/components/MetricChart.
 const props = defineProps<{ id: string; tab?: string }>()
 const {
   state, accountById, closeDrawer, ask, toast, toastError, trackJob, activeJobsFor,
-  start, stop, restart, terminate, refreshInstances
+  start, stop, restart, terminate, refreshInstances, dismissInstanceError
 } = useStore()
 
 /** 这台实例上正在后台跑的任务（换 IP、改配置……）。 */
@@ -736,6 +736,15 @@ const cloudInit = computed(() => {
 })
 
 const sshKeys = computed(() => detail.value?.metadata?.ssh_authorized_keys ?? '')
+/** 公钥默认收起：只露类型和备注（ssh-rsa … ssh-key-2026-10-20），完整内容点开看。 */
+const sshOpen = ref(false)
+const sshSummary = computed(() => {
+  const first = sshKeys.value.trim().split('\n')[0] ?? ''
+  const parts = first.split(/\s+/)
+  if (parts.length < 2) return first
+  const comment = parts.length > 2 ? parts[parts.length - 1] : ''
+  return comment ? `${parts[0]} … ${comment}` : `${parts[0]} …`
+})
 
 /* ---------- 监控 ---------- */
 
@@ -939,6 +948,103 @@ async function detachBoot() {
         await loadDetail()
       } catch (err) {
         toastError(t.instDrawer.detachBootFailed, err)
+      }
+    }
+  })
+}
+
+/* ---------- 启动盘备份 ---------- */
+
+const backups = ref<D.VolumeBackupDTO[] | null>(null)
+const quota = ref<D.BackupQuotaDTO | null>(null)
+const backupsLoading = ref(false)
+const creatingBackup = ref(false)
+const deletingBackup = ref('')
+
+const backupQuotaText = computed(() =>
+  quota.value ? t.instDrawer.backupQuota(quota.value.used, quota.value.limit) : '')
+
+function backupStateText(state: string): string {
+  if (state === 'AVAILABLE') return t.instDrawer.backupStateAvailable
+  if (state === 'FAILED' || state === 'FAULTY') return t.instDrawer.backupStateFailed
+  return t.instDrawer.backupStateCreating
+}
+
+async function loadBackups() {
+  const i = inst.value
+  if (!i) return
+  backupsLoading.value = true
+  try {
+    const res = await storage.instanceBackups(i.id)
+    backups.value = res.backups ?? []
+    quota.value = res.quota
+  } catch (err) {
+    backups.value = []
+    toastError(t.instDrawer.backupLoadFailed, err)
+  } finally {
+    backupsLoading.value = false
+  }
+}
+
+/** 有备份还在创建时每 15 秒刷一次，直到全部落定。 */
+let backupTimer: ReturnType<typeof setInterval> | undefined
+function armBackupPoll() {
+  stopBackupPoll()
+  backupTimer = setInterval(() => {
+    if (!(backups.value ?? []).some(b => b.lifecycleState === 'REQUEST_RECEIVED' || b.lifecycleState === 'CREATING')) {
+      stopBackupPoll()
+      return
+    }
+    void loadBackups()
+  }, 15000)
+}
+function stopBackupPoll() {
+  if (backupTimer) { clearInterval(backupTimer); backupTimer = undefined }
+}
+onUnmounted(stopBackupPoll)
+
+async function createBackup() {
+  const i = inst.value
+  if (!i || !detail.value?.bootVolume?.id) return
+  ask({
+    level: 2,
+    title: t.instDrawer.backupCreateTitle(i.name),
+    body: t.instDrawer.backupCreateBody(quota.value?.used ?? 0, quota.value?.limit ?? 5),
+    okLabel: t.instDrawer.backupCreate,
+    onConfirm: async () => {
+      creatingBackup.value = true
+      try {
+        await storage.createInstanceBackup(i.id)
+        toast({ tone: 'success', title: t.instDrawer.backupCreated, body: t.instDrawer.backupCreating })
+        await loadBackups()
+        armBackupPoll()
+      } catch (err) {
+        toastError(t.instDrawer.backupCreateFailed, err)
+      } finally {
+        creatingBackup.value = false
+      }
+    }
+  })
+}
+
+async function deleteBackup(b: D.VolumeBackupDTO) {
+  const i = inst.value
+  if (!i) return
+  ask({
+    level: 2,
+    title: t.instDrawer.backupDeleteTitle(b.displayName),
+    body: t.instDrawer.backupDeleteBody,
+    okLabel: t.common.delete,
+    onConfirm: async () => {
+      deletingBackup.value = b.id
+      try {
+        await storage.deleteInstanceBackup(i.id, b.id)
+        toast({ tone: 'success', title: t.instDrawer.backupDeleted })
+        await loadBackups()
+      } catch (err) {
+        toastError(t.instDrawer.backupDeleteFailed, err)
+      } finally {
+        deletingBackup.value = ''
       }
     }
   })
@@ -1150,9 +1256,11 @@ onMounted(() => {
   void loadAudit()
   // 直接以「监控」页打开抽屉时 watch(active) 不会触发，这里补一次。
   if (active.value === 'metrics') refreshMonitoring()
+  if (active.value === 'storage') void loadBackups()
 })
 
 watch(active, tab => {
+  if (tab === 'storage') void loadBackups()
   if (tab === 'metrics' && !metrics.value) void loadMetrics()
   if (tab === 'metrics' && !traffic.value) void loadTraffic()
   if (tab === 'history') void loadAudit()
@@ -1189,7 +1297,11 @@ watch(metricHours, () => void loadMetrics())
         <span class="job-banner__text">{{ j.status === 'queued' ? t.instDrawer.queued : t.instDrawer.running }}: {{ j.title }}</span>
         <span class="mono job-banner__pct">{{ j.progress }}%</span>
       </RouterLink>
-      <p v-if="inst.lastError" class="err">{{ inst.lastError }}</p>
+      <p v-if="inst.lastError" class="err err--dismiss">
+        <span class="err__msg">{{ inst.lastError }}</span>
+        <button class="err__x" :title="t.instancesPage.dismissError"
+                @click="dismissInstanceError(inst.id)">{{ t.instancesPage.dismissError }}</button>
+      </p>
       <p v-if="detailError" class="err">{{ detailError }}</p>
       <p v-for="w in detail?.warnings ?? []" :key="w" class="warn">{{ w }}</p>
 
@@ -1201,7 +1313,7 @@ watch(metricHours, () => void loadMetrics())
           <KeyValueList :items="[
             { k: 'OCID', v: inst.id, mono: true, copyable: true },
             { k: t.instDrawer.kState, v: t.enums.lifecycle[inst.state] ?? inst.state, mono: true },
-            { k: t.instDrawer.kRegionAd, v: `${inst.region} · ${inst.ad}`, mono: true },
+            { k: t.instDrawer.kRegionAd, v: inst.faultDomain ? `${inst.region} · ${inst.ad} · ${shortFd(inst.faultDomain)}` : `${inst.region} · ${inst.ad}`, mono: true },
             { k: t.instDrawer.kUptime, v: uptimeDetail, mono: true },
             { k: t.instDrawer.kAccount, v: `${account.alias} · ${account.code}`, tone: color }
           ]" />
@@ -1217,7 +1329,13 @@ watch(metricHours, () => void loadMetrics())
         </SectionCard>
 
         <SectionCard v-if="sshKeys" :title="t.instDrawer.sshKeys" :note="t.instDrawer.injected">
-          <CodeBlock :code="sshKeys" />
+          <div class="ssh-summary">
+            <span class="mono t-xs ssh-summary__text">{{ sshSummary }}</span>
+            <button class="btn btn--sm" @click="sshOpen = !sshOpen">
+              {{ sshOpen ? t.instDrawer.hideFullSshKey : t.instDrawer.showFullSshKey }}
+            </button>
+          </div>
+          <CodeBlock v-if="sshOpen" :code="sshKeys" />
         </SectionCard>
 
         <SectionCard v-if="cloudInit" :title="t.instDrawer.cloudInitMeta" :note="t.instDrawer.injectedReadonly">
@@ -1477,6 +1595,28 @@ watch(metricHours, () => void loadMetrics())
             </div>
           </template>
           <CheckList v-else :items="[{ tone: 'info', text: t.instDrawer.noBlockVolumes }]" />
+        </SectionCard>
+
+        <SectionCard :title="t.instDrawer.backups" :note="backupQuotaText">
+          <SkeletonRows v-if="backupsLoading && !backups" :rows="2" />
+          <template v-else-if="(backups?.length ?? 0) > 0">
+            <div v-for="b in backups ?? []" :key="b.id" class="rule">
+              <span class="rule__bar" :style="{ background: color }" />
+              <span class="mono t-xs">{{ b.displayName }} · {{ backupStateText(b.lifecycleState) }} · {{ b.sizeInGBs }} GB</span>
+              <span class="rule__desc mono t-2xs dim-3">{{ fmtDateTime(b.timeCreated) }}</span>
+              <button class="btn btn--xs btn--warning" :disabled="deletingBackup === b.id"
+                      @click="deleteBackup(b)">{{ deletingBackup === b.id ? t.instDrawer.backupDeleting : t.common.delete }}</button>
+            </div>
+          </template>
+          <CheckList v-else :items="[{ tone: 'info', text: t.instDrawer.backupEmpty }]" />
+          <div class="pad pad--tight">
+            <button class="btn btn--sm btn--primary"
+                    :disabled="!detail?.bootVolume?.id || creatingBackup || (quota?.used ?? 0) >= (quota?.limit ?? 5)"
+                    @click="createBackup()">{{ creatingBackup ? t.instDrawer.backupCreating : t.instDrawer.backupCreate }}</button>
+            <span v-if="!detail?.bootVolume?.id" class="t-2xs dim-3">{{ t.instDrawer.backupNoBoot }}</span>
+            <span v-else-if="(quota?.used ?? 0) >= (quota?.limit ?? 5)" class="t-2xs dim-3">{{ t.instDrawer.backupQuotaFull }}</span>
+            <button class="btn btn--sm" :disabled="backupsLoading" @click="loadBackups()">{{ t.common.refresh }}</button>
+          </div>
         </SectionCard>
 
         <SectionCard :title="t.instDrawer.rescueMode" :note="t.instDrawer.rescueNote">
@@ -1778,12 +1918,10 @@ watch(metricHours, () => void loadMetrics())
 .tile__v.is-high { color: var(--warning); }
 .tile__sub { font-size: 11px; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile__flag { font-size: 11px; font-weight: 600; color: var(--warning); }
-/* 与 MetricChart 的分类色一致：出站蓝、入站橙 */
+/* 与 MetricChart 的分类色一致：出站焦橙、入站暖灰 */
 .dot { width: 8px; height: 8px; border-radius: 2px; flex: 0 0 auto; }
-.dot--1 { background: #2a78d6; }
-.dot--2 { background: #eb6834; }
-:root[data-theme='dark'] .dot--1 { background: #3987e5; }
-:root[data-theme='dark'] .dot--2 { background: #d95926; }
+.dot--1 { background: var(--accent); }
+.dot--2 { background: var(--neutral); }
 .traffic__err { color: var(--danger); margin: 0; }
 .traffic__note { margin: 0; line-height: 1.7; }
 .range .btn.is-on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
@@ -1792,6 +1930,17 @@ watch(metricHours, () => void loadMetrics())
   font-size: 12px; line-height: 18px;
 }
 .err { border: 1px solid var(--danger); background: var(--danger-soft); color: var(--danger); }
+.err--dismiss { display: flex; align-items: flex-start; gap: 10px; }
+.err__msg { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.err__x {
+  flex: 0 0 auto; padding: 0 10px; height: 22px; border: 1px solid var(--danger);
+  border-radius: var(--radius-full); background: transparent; color: var(--danger);
+  font-size: 11px; line-height: 20px; cursor: pointer; white-space: nowrap;
+}
+.err__x:hover { background: var(--danger); color: #fff; }
+/* SSH 公钥默认收起的一行摘要 */
+.ssh-summary { display: flex; align-items: center; gap: 10px; }
+.ssh-summary__text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .warn { border: 1px solid var(--warning); background: var(--warning-soft); color: var(--warning); }
 
 /* ---- 救援模式 ---- */

@@ -5,7 +5,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useStore, type StateFilter } from '@/store'
 import { acctColor, copy } from '@/lib/format'
 import { maskIP } from '@/lib/mask'
-import { baselineText, instanceUptime } from '@/lib/adapt'
+import { baselineText, instanceUptime, shortFd } from '@/lib/adapt'
 import { MAX_CONCURRENT_PULSES, isTransitional } from '@/lib/lifecycle'
 import type { Instance } from '@/types'
 import MaskedText from '@/components/MaskedText.vue'
@@ -21,7 +21,7 @@ import { useColumns, type ColumnDef } from '@/lib/columns'
 const store = useStore()
 const {
   state, accountById, filteredInstances, countByFilter,
-  openDrawer, bulk, toggleSelection, syncNow, toast, toastError
+  openDrawer, bulk, toggleSelection, syncNow, toast, toastError, dismissInstanceError
 } = store
 
 /* ---------- 备注就地编辑 ---------- */
@@ -317,6 +317,10 @@ const subtitle = computed(() => {
 
 const bootTone = (i: Instance) =>
   i.bootGb / i.bootLimitGb >= 0.9 ? 'var(--warning)' : 'var(--text-primary)'
+
+/** 区域 · 可用域 · 容错域。容错域是升级能不能成的关键（只能在同域内腾地方），列表上必须看得见。 */
+const regionAdFd = (i: Instance) =>
+  i.faultDomain ? `${i.region} · ${i.ad} · ${shortFd(i.faultDomain)}` : `${i.region} · ${i.ad}`
 </script>
 
 <template>
@@ -392,8 +396,8 @@ const bootTone = (i: Instance) =>
 
         <TransitionGroup v-if="g.open" name="rows">
           <div v-for="i in g.rows" :key="i.id" class="table-row cols"
-               :class="{ 'is-selected': state.selection.has(i.id), 'is-dimmed': i.state === 'TERMINATING' || i.state === 'TERMINATED' }"
-               :style="{ height: rowHeight + 'px', gridTemplateColumns: cols.template.value }">
+               :class="{ 'is-selected': state.selection.has(i.id), 'is-dimmed': i.state === 'TERMINATING' || i.state === 'TERMINATED', 'is-anomaly': i.anomaly }"
+               :style="{ height: (i.anomaly && i.lastError ? rowHeight + 18 : rowHeight) + 'px', gridTemplateColumns: cols.template.value }">
             <span class="acct-bar" :style="{ background: acctColor(accountById(i.accountId).colorIndex) }" />
             <span v-if="state.selection.has(i.id)" class="sel-bar" />
 
@@ -422,10 +426,16 @@ const bootTone = (i: Instance) =>
                         @click.stop="startRename(i)">✎</button>
               </span>
               <span class="mono t-2xs dim-3">ocid1…{{ i.ocidTail }}</span>
+              <!-- 异常行在名字下面多一行失败原因 + 知道了：不点开抽屉也能知道卡为什么变红 -->
+              <span v-if="i.anomaly && i.lastError" class="name__err">
+                <span class="name__err-msg" :title="i.lastError">{{ t.instancesPage.lastOpFailed(i.lastError ?? '') }}</span>
+                <button class="name__err-x" :title="t.instancesPage.dismissError"
+                        @click.stop="dismissInstanceError(i.id)">{{ t.instancesPage.dismissError }}</button>
+              </span>
             </span>
 
             <span v-if="cols.has('account')" class="cell" :style="{ order: cols.pos('account') }"><AccountChip :account="accountById(i.accountId)" /></span>
-            <span v-if="cols.has('region')" class="cell mono t-xs dim" :style="{ order: cols.pos('region') }">{{ i.region }} · {{ i.ad }}</span>
+            <span v-if="cols.has('region')" class="cell mono t-xs dim" :style="{ order: cols.pos('region') }">{{ regionAdFd(i) }}</span>
 
             <span v-if="cols.has('shape')" class="cell cell--shape" :style="{ order: cols.pos('shape') }">
               <span class="mono t-xs">{{ i.shape }}</span>
@@ -435,17 +445,22 @@ const bootTone = (i: Instance) =>
             <span v-if="cols.has('ip')" class="cell mono t-xs ip" :style="{ order: cols.pos('ip') }"
                   :class="{ 'is-fresh': i.settledAt, 'is-changed': i.previousIp }">
               <span class="ip__v">
-                <MaskedText :value="i.publicIp" kind="ip" :plain="ipsRevealed" />
+                <!-- v4 一行、v6 一行，每行自带眼睛 + 复制：之前共用一个复制按钮，v6 没法单独复制 -->
+                <span class="ip__line">
+                  <MaskedText :value="i.publicIp" kind="ip" :plain="ipsRevealed" />
+                  <button v-if="i.publicIp && i.publicIp !== '—'" class="ip__copy" :title="t.instancesPage.copyIp"
+                          @click.stop="copyIp(i.publicIp)">⧉</button>
+                </span>
                 <span v-if="i.previousIp" class="ip__old t-2xs">{{ t.instancesPage.previous }} <MaskedText :value="i.previousIp" kind="ip" :plain="ipsRevealed" /></span>
                 <!-- IPv6 动辄 39 个字符，列宽放不下全部：显示第一个，其余数量标在后面，
                      悬停看全部 -->
-                <span v-if="i.ipv6.length || extraIpCount(i)" class="ip__v6 t-2xs" :title="ipTitle(i)">
+                <span v-if="i.ipv6.length || extraIpCount(i)" class="ip__line ip__v6 t-2xs" :title="ipTitle(i)">
                   <span v-if="i.ipv6.length" class="ip__v6-addr"><MaskedText :value="i.ipv6[0]" kind="ip" :plain="ipsRevealed" /></span>
                   <span v-if="extraIpCount(i)" class="ip__v6-more">+{{ extraIpCount(i) }}</span>
+                  <button v-if="i.ipv6.length" class="ip__copy" :title="t.instancesPage.copyIp"
+                          @click.stop="copyIp(i.ipv6[0])">⧉</button>
                 </span>
               </span>
-              <button v-if="i.publicIp && i.publicIp !== '—'" class="ip__copy" :title="t.instancesPage.copyIp"
-                      @click.stop="copyIp(i.publicIp)">⧉</button>
             </span>
 
             <span v-if="cols.has('boot')" class="cell cell--boot" :style="{ order: cols.pos('boot') }">
@@ -490,6 +505,76 @@ const bootTone = (i: Instance) =>
                   :action-label="t.instancesPage.clearFilter" @action="state.stateFilter = 'all'" />
     </div>
 
+    <!-- 移动端卡片：≤767px 时替代表格。表格在手机上只能横向滚动，
+         实例名被截成一半；卡片里名字完整换行显示，状态 / 账号 / 区域 /
+         规格 / IP / 操作都在一屏内。表格的列配置、排序、改名、备注编辑
+         保留在桌面端；卡片里点名字同样进抽屉，复选框与批量操作照常。 -->
+    <div class="cards">
+      <SkeletonRows v-if="showSkeleton" :rows="4" />
+
+      <template v-for="(g, gi) in groups" :key="g.account?.id ?? gi">
+        <button v-if="g.account" class="group cards__group" @click="toggleGroup(g.account.id)">
+          <span class="group__bar" :style="{ background: acctColor(g.account.colorIndex) }" />
+          <span class="group__caret">{{ g.open ? '▼' : '▶' }}</span>
+          <span class="mono group__code" :style="{ color: acctColor(g.account.colorIndex) }">{{ g.account.code }}</span>
+          <span class="t-xs">{{ g.account.alias }}</span>
+          <span class="group__spacer" />
+          <span class="mono t-2xs dim-3">
+            {{ t.instancesPage.groupStats(g.rows.length, g.rows.filter(i => i.state === 'RUNNING').length, g.rows.filter(i => i.state === 'STOPPED').length) }}
+          </span>
+        </button>
+
+        <div v-if="g.open" class="cards__list">
+          <article v-for="i in g.rows" :key="i.id" class="card icard"
+                   :class="{ 'is-selected': state.selection.has(i.id), 'is-dimmed': i.state === 'TERMINATING' || i.state === 'TERMINATED', 'is-anomaly': i.anomaly }">
+            <span class="acct-bar" :style="{ background: acctColor(accountById(i.accountId).colorIndex) }" />
+            <div class="icard__top">
+              <label class="icard__check">
+                <input type="checkbox" :checked="state.selection.has(i.id)" @change="toggleSelection(i.id)"
+                       :aria-label="t.instancesPage.select(i.name)" />
+              </label>
+              <StateBadge :state="i.state" :anomaly="i.anomaly" :settled="!!i.settledAt"
+                          :static-dot="isTransitional(i.state) && !pulseBudget.has(i.id)" />
+              <span class="icard__actions"><InstanceRowActions :instance="i" /></span>
+            </div>
+            <!-- 名字独占一整行、放在区域上面：之前和状态徽标、操作按钮挤在一行，长名字会撞上「运行中」 -->
+            <button class="icard__name" :class="{ 'is-terminated': i.state === 'TERMINATED' }"
+                    @click="openDrawer({ kind: 'instance', id: i.id, tab: 'overview' })">{{ i.name }}</button>
+            <div v-if="i.anomaly && i.lastError" class="icard__err">
+              <span class="icard__err-msg" :title="i.lastError">{{ t.instancesPage.lastOpFailed(i.lastError ?? '') }}</span>
+              <button class="icard__err-x" :title="t.instancesPage.dismissError"
+                      @click="dismissInstanceError(i.id)">{{ t.instancesPage.dismissError }}</button>
+            </div>
+            <div class="icard__meta">
+              <AccountChip :account="accountById(i.accountId)" />
+              <span class="mono t-xs dim">{{ regionAdFd(i) }}</span>
+            </div>
+            <div class="icard__shape mono t-xs">
+              <span>{{ i.shape }}</span>
+              <span class="dim-3">{{ i.ocpu }} OCPU · {{ i.memGb }} GB<template v-if="baselineText(i.baseline)"> · {{ baselineText(i.baseline) }}</template></span>
+            </div>
+            <div class="icard__ip mono t-xs">
+              <span class="icard__ip-row">
+                <MaskedText :value="i.publicIp" kind="ip" :plain="ipsRevealed" />
+                <button v-if="i.publicIp && i.publicIp !== '—'" class="ip__copy" :title="t.instancesPage.copyIp"
+                        @click.stop="copyIp(i.publicIp)">⧉</button>
+              </span>
+              <span v-if="i.ipv6.length || extraIpCount(i)" class="icard__ip-row t-2xs dim-3" :title="ipTitle(i)">
+                <MaskedText v-if="i.ipv6.length" :value="i.ipv6[0]" kind="ip" :plain="ipsRevealed" />
+                <span v-if="extraIpCount(i)" class="ip__v6-more">+{{ extraIpCount(i) }}</span>
+                <button v-if="i.ipv6.length" class="ip__copy" :title="t.instancesPage.copyIp"
+                        @click.stop="copyIp(i.ipv6[0])">⧉</button>
+              </span>
+            </div>
+            <p v-if="i.note" class="icard__note t-xs">{{ i.note }}</p>
+          </article>
+        </div>
+      </template>
+
+      <EmptyState v-if="!filteredInstances.length" :title="t.instancesPage.emptyFiltered"
+                  :action-label="t.instancesPage.clearFilter" @action="state.stateFilter = 'all'" />
+    </div>
+
     <!-- 批量操作条：批量终止不提供（§4.4.1） -->
     <Transition name="scrim">
       <div v-if="state.selection.size && state.options.allowBulk" class="bulk glass">
@@ -524,7 +609,7 @@ const bootTone = (i: Instance) =>
 }
 
 .burst-tag { color: var(--info); }
-.ip { display: flex; align-items: center; gap: 6px; }
+.ip { min-width: 0; }
 
 .th-sort {
   display: inline-flex; align-items: center; gap: 4px; padding: 0;
@@ -537,11 +622,14 @@ const bootTone = (i: Instance) =>
 /* 本次会话里换过 IP 的行：新 IP 用强调色，下方带一行原 IP，方便核对 DNS */
 .ip.is-changed .ip__v { color: var(--accent); }
 /* 竖排：IPv4 在上，原 IP、IPv6 各占一行 */
-.ip__v { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; overflow: hidden; }
+.ip__v { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; line-height: 1.3; overflow: hidden; }
 .ip__v > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 每行自带眼睛 + 复制：行内地址先缩，按钮不被挤走 */
+.ip__line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ip__line .mk { min-width: 0; }
 .ip__old { color: var(--text-tertiary); text-decoration: line-through; }
 /* 地址可以被截断，但"+N"不能——它是唯一提示还有别的地址的地方 */
-.ip__v6 { display: flex; gap: 4px; color: var(--text-tertiary); }
+.ip__v6 { color: var(--text-tertiary); }
 .ip__v6-addr { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ip__v6-more { flex: none; }
 .ip__copy {
@@ -619,9 +707,23 @@ const bootTone = (i: Instance) =>
   font-size: 13px; font-weight: 500; font-family: inherit; outline: none;
 }
 .name.is-terminated { text-decoration: line-through; }
+/* 异常行在名字下面的失败原因：单行省略 + 知道了按钮，悬停看全文 */
+.name__err { display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; color: var(--danger); font-size: 11px; line-height: 16px; }
+.name__err-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name__err-x {
+  flex: 0 0 auto; padding: 0 6px; height: 18px; border: 1px solid var(--danger);
+  border-radius: var(--radius-full); background: transparent; color: var(--danger);
+  font-size: 11px; line-height: 16px; cursor: pointer; white-space: nowrap;
+}
+.name__err-x:hover { background: var(--danger); color: #fff; }
 
 .is-selected { background: var(--accent-soft); }
 .is-dimmed { opacity: 0.6; }
+/* 异常实例（最近操作失败）：红底色 + 红左缘，与总览告警同一套语义 */
+.table-row.is-anomaly { background: color-mix(in srgb, var(--danger) 5%, transparent); }
+.table-row.is-anomaly .acct-bar { background: var(--danger); }
+.icard.is-anomaly { background: color-mix(in srgb, var(--danger) 5%, var(--bg-surface)); border-color: var(--danger); }
+.icard.is-anomaly .acct-bar { background: var(--danger); }
 .sel-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); z-index: 2; }
 .is-fresh { animation: fade-in var(--dur-slow) var(--ease-decelerate); }
 
@@ -660,4 +762,49 @@ const bootTone = (i: Instance) =>
 /* §9 响应式 */
 /* 窄屏隐藏哪些列由 columns.ts 的 minViewport 决定，不再走媒体查询。
    两套规则并存时，CSS 藏掉一列而 grid 模板里那一格还在，整行就会错位。 */
+
+/* 移动端卡片：≤767px 时表格整体隐藏，改用卡片列表。 */
+.cards { display: none; }
+@media (max-width: 767px) {
+  .card.table { display: none; }
+  .cards { display: block; }
+  .cards__group { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); margin-top: 12px; }
+  .cards__list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+  .cards .icard {
+    position: relative; overflow: hidden;
+    padding: 14px 16px 14px 18px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .icard__top { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+  .icard__check { flex: 0 0 auto; padding-top: 2px; }
+  .icard__check input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
+  .icard__name {
+    display: block; width: 100%; border: 0; background: none; padding: 0;
+    color: var(--text-primary); font-size: 14px; font-weight: 600; line-height: 20px;
+    text-align: left; cursor: pointer; overflow-wrap: anywhere;
+  }
+  .icard__name.is-terminated { text-decoration: line-through; }
+  /* 异常卡片上的失败原因：红底小条 + 知道了按钮，点过就清掉（前后端一起清） */
+  .icard__err {
+    display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px;
+    border-radius: var(--radius-sm); border: 1px solid var(--danger);
+    background: var(--danger-soft); color: var(--danger); font-size: 11px; line-height: 16px;
+  }
+  .icard__err-msg { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  .icard__err-x {
+    flex: 0 0 auto; padding: 0 8px; height: 20px; border: 1px solid var(--danger);
+    border-radius: var(--radius-full); background: transparent; color: var(--danger);
+    font-size: 11px; line-height: 18px; cursor: pointer; white-space: nowrap;
+  }
+  .icard__err-x:hover { background: var(--danger); color: #fff; }
+  .icard__actions { flex: 0 0 auto; margin-left: auto; }
+  .icard__meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+  .icard__shape { display: flex; gap: 8px; flex-wrap: wrap; }
+  /* v4 一行、v6 一行：之前单行里 39 字符的 IPv6 一展开就把 v4 挤到 0 宽，看着像 v4 消失了 */
+  .icard__ip { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .icard__ip-row { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+  .icard__ip-row .mk { min-width: 0; }
+  .cards .ip__copy { opacity: 0.7; }
+  .icard__note { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+}
 </style>

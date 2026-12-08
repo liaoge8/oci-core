@@ -461,3 +461,161 @@ func (c *Client) DeleteVolume(ctx context.Context, region, volumeID string) erro
 	}, nil)
 	return err
 }
+
+// ---- 卷备份 ----
+//
+// 引导卷与数据盘的备份是同一套 API，只是路径与来源卷字段不同。
+// 免费账号每个租户只有 5 个名额（两类合算），面板在创建前会先数一遍，
+// 这里只负责调接口。type 固定 FULL：不填默认是增量，手动备份要的是
+// 完整可用的时间点副本。刚创建时状态是 REQUEST_RECEIVED，随后变
+// CREATING，传完变 AVAILABLE。
+
+// BootVolumeBackup 是引导卷的时间点备份，可用来恢复或新建引导卷。
+type BootVolumeBackup struct {
+	ID                  string    `json:"id"`
+	DisplayName         string    `json:"displayName"`
+	CompartmentID       string    `json:"compartmentId"`
+	BootVolumeID        string    `json:"bootVolumeId"`
+	LifecycleState      string    `json:"lifecycleState"`
+	SizeInGBs           int64     `json:"sizeInGBs"`
+	UniqueSizeInGBs     int64     `json:"uniqueSizeInGBs"`
+	Type                string    `json:"type"`
+	SourceType          string    `json:"sourceType"`
+	TimeCreated         time.Time `json:"timeCreated"`
+	TimeRequestReceived time.Time `json:"timeRequestReceived"`
+	ExpirationTime      time.Time `json:"expirationTime,omitempty"`
+}
+
+// VolumeBackup 是数据盘的备份，字段与引导卷备份一一对应，只有来源卷不同。
+type VolumeBackup struct {
+	ID                  string    `json:"id"`
+	DisplayName         string    `json:"displayName"`
+	CompartmentID       string    `json:"compartmentId"`
+	VolumeID            string    `json:"volumeId"`
+	LifecycleState      string    `json:"lifecycleState"`
+	SizeInGBs           int64     `json:"sizeInGBs"`
+	UniqueSizeInGBs     int64     `json:"uniqueSizeInGBs"`
+	Type                string    `json:"type"`
+	SourceType          string    `json:"sourceType"`
+	TimeCreated         time.Time `json:"timeCreated"`
+	TimeRequestReceived time.Time `json:"timeRequestReceived"`
+	ExpirationTime      time.Time `json:"expirationTime,omitempty"`
+}
+
+// CreateBootVolumeBackup 手动创建一个引导卷备份（FULL）。
+func (c *Client) CreateBootVolumeBackup(ctx context.Context, region, bootVolumeID, displayName string) (*BootVolumeBackup, error) {
+	body := map[string]any{
+		"bootVolumeId": bootVolumeID,
+		"displayName":  displayName,
+		"type":         "FULL",
+	}
+	var out BootVolumeBackup
+	_, err := c.Do(ctx, Request{
+		Method: http.MethodPost, Service: ServiceCore,
+		Path: "/bootVolumeBackups", Region: region, Body: body,
+	}, &out)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListBootVolumeBackups 列出分区下的引导卷备份。bootVolumeID 为空时列出全部。
+func (c *Client) ListBootVolumeBackups(ctx context.Context, region, compartmentID, bootVolumeID string) ([]BootVolumeBackup, error) {
+	if compartmentID == "" {
+		compartmentID = c.creds.TenancyOCID
+	}
+	query := url.Values{}
+	query.Set("compartmentId", compartmentID)
+	query.Set("limit", "100")
+	query.Set("sortBy", "TIMECREATED")
+	query.Set("sortOrder", "DESC")
+	if bootVolumeID != "" {
+		query.Set("bootVolumeId", bootVolumeID)
+	}
+
+	all := make([]BootVolumeBackup, 0)
+	err := listPages(ctx, c, Request{
+		Method: http.MethodGet, Service: ServiceCore,
+		Path: "/bootVolumeBackups", Region: region, Query: query,
+	}, 20, func(page []byte) error {
+		var batch []BootVolumeBackup
+		if err := json.Unmarshal(page, &batch); err != nil {
+			return err
+		}
+		all = append(all, batch...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return all, nil
+}
+
+// DeleteBootVolumeBackup 删除一个引导卷备份。不可恢复。
+func (c *Client) DeleteBootVolumeBackup(ctx context.Context, region, backupID string) error {
+	_, err := c.Do(ctx, Request{
+		Method: http.MethodDelete, Service: ServiceCore,
+		Path: "/bootVolumeBackups/" + url.PathEscape(backupID), Region: region,
+	}, nil)
+	return err
+}
+
+// CreateVolumeBackup 手动创建一个数据盘备份（FULL）。
+func (c *Client) CreateVolumeBackup(ctx context.Context, region, volumeID, displayName string) (*VolumeBackup, error) {
+	body := map[string]any{
+		"volumeId":    volumeID,
+		"displayName": displayName,
+		"type":        "FULL",
+	}
+	var out VolumeBackup
+	_, err := c.Do(ctx, Request{
+		Method: http.MethodPost, Service: ServiceCore,
+		Path: "/volumeBackups", Region: region, Body: body,
+	}, &out)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListVolumeBackups 列出分区下的数据盘备份。volumeID 为空时列出全部。
+func (c *Client) ListVolumeBackups(ctx context.Context, region, compartmentID, volumeID string) ([]VolumeBackup, error) {
+	if compartmentID == "" {
+		compartmentID = c.creds.TenancyOCID
+	}
+	query := url.Values{}
+	query.Set("compartmentId", compartmentID)
+	query.Set("limit", "100")
+	query.Set("sortBy", "TIMECREATED")
+	query.Set("sortOrder", "DESC")
+	if volumeID != "" {
+		query.Set("volumeId", volumeID)
+	}
+
+	all := make([]VolumeBackup, 0)
+	err := listPages(ctx, c, Request{
+		Method: http.MethodGet, Service: ServiceCore,
+		Path: "/volumeBackups", Region: region, Query: query,
+	}, 20, func(page []byte) error {
+		var batch []VolumeBackup
+		if err := json.Unmarshal(page, &batch); err != nil {
+			return err
+		}
+		all = append(all, batch...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return all, nil
+}
+
+// DeleteVolumeBackup 删除一个数据盘备份。不可恢复。
+func (c *Client) DeleteVolumeBackup(ctx context.Context, region, backupID string) error {
+	_, err := c.Do(ctx, Request{
+		Method: http.MethodDelete, Service: ServiceCore,
+		Path: "/volumeBackups/" + url.PathEscape(backupID), Region: region,
+	}, nil)
+	return err
+}

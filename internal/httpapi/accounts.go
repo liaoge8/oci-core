@@ -294,6 +294,47 @@ func (s *Server) handleAccountRegions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"regions": subs})
 }
 
+// handleAccountFaultDomains 返回某可用域下的故障域规范名（FAULT-DOMAIN-1/2/3），
+// 供容量监控与创建实例时的故障域下拉使用。
+//
+// 走 OCI Identity API 直接查，不写死 FD-1/2/3：万一某天 Oracle 在某个 AD
+// 只部署两个故障域，写死的数量会误导用户去选一个不存在的域。
+func (s *Server) handleAccountFaultDomains(w http.ResponseWriter, r *http.Request) {
+	acc, err := s.st.GetAccount(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	client, err := s.conns.For(r.Context(), acc)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "credentials", err.Error())
+		return
+	}
+	region := ociclient.NormalizeRegion(r.URL.Query().Get("region"))
+	if region == "" {
+		region = acc.DefaultRegion
+	}
+	ad := strings.TrimSpace(r.URL.Query().Get("availabilityDomain"))
+	if ad == "" {
+		writeError(w, http.StatusBadRequest, "missing_ad", i18n.M("api.cap.need_full_ad"))
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+
+	fds, err := client.ListFaultDomains(ctx, region, ad, acc.CompartmentOCID)
+	if err != nil {
+		writeOCIError(w, err)
+		return
+	}
+	names := make([]string, 0, len(fds))
+	for _, fd := range fds {
+		names = append(names, fd.Name)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"faultDomains": names})
+}
+
 // ---- 添加账号抽屉的两个辅助接口 ----
 
 type parseConfigRequest struct {

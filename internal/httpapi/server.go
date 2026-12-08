@@ -144,6 +144,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/accounts/{id}/permissions", s.guard(s.requireAuth(s.handleCheckPermissions)))
 	s.mux.HandleFunc("GET /api/accounts/{id}/regions", s.requireAuth(s.handleAccountRegions))
 	s.mux.HandleFunc("GET /api/accounts/{id}/compartments", s.requireAuth(s.handleAccountCompartments))
+	s.mux.HandleFunc("GET /api/accounts/{id}/fault-domains", s.requireAuth(s.handleAccountFaultDomains))
 	s.mux.HandleFunc("GET /api/accounts/{id}/cloud-audit", s.requireAuth(s.handleAccountCloudAudit))
 	// 资源页：按账号汇总卷、公网 IP、控制台连接、VCN 与免费额度用量。只读。
 	s.mux.HandleFunc("GET /api/accounts/{id}/resources", s.requireAuth(s.handleAccountResources))
@@ -223,6 +224,17 @@ func (s *Server) routes() {
 	// 上面那对 boot-volume-attachments 只能让卷当引导卷，改不了里面的东西。
 	s.mux.HandleFunc("POST /api/storage/volume-attachments/attach", s.guard(s.requireAuth(s.danger(s.handleAttachVolume))))
 	s.mux.HandleFunc("POST /api/storage/volume-attachments/detach", s.guard(s.requireAuth(s.danger(s.handleDetachVolume))))
+
+	// 卷备份（手动）。创建不是破坏性操作，不走 danger；删除备份不可恢复，
+	// 走 danger：开关打开时需要 TOTP 复核，关着时直接通过。
+	s.mux.HandleFunc("GET /api/instances/{id}/backups", s.requireAuth(s.handleListInstanceBackups))
+	s.mux.HandleFunc("POST /api/instances/{id}/backups", s.guard(s.requireAuth(s.handleCreateInstanceBackup)))
+	s.mux.HandleFunc("DELETE /api/instances/{id}/backups/{backupId}", s.guard(s.requireAuth(s.danger(s.handleDeleteInstanceBackup))))
+	s.mux.HandleFunc("GET /api/storage/backups", s.requireAuth(s.handleListAllBackups))
+	s.mux.HandleFunc("GET /api/storage/volumes/{id}/backups", s.requireAuth(s.handleListVolumeBackups))
+	s.mux.HandleFunc("POST /api/storage/volumes/{id}/backups", s.guard(s.requireAuth(s.handleCreateVolumeBackup)))
+	s.mux.HandleFunc("DELETE /api/storage/volumes/{id}/backups/{backupId}", s.guard(s.requireAuth(s.danger(s.handleDeleteVolumeBackup))))
+	s.mux.HandleFunc("DELETE /api/storage/boot-volumes/{id}/backups/{backupId}", s.guard(s.requireAuth(s.danger(s.handleDeleteBootVolumeBackup))))
 
 	// 创建实例。
 	s.mux.HandleFunc("GET /api/launch/shapes", s.requireAuth(s.handleListShapes))

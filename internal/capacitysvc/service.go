@@ -104,19 +104,27 @@ func (s *Service) probeOne(ctx context.Context, w *store.CapacityWatch) error {
 	}
 
 	report, err := s.Probe(ctx, client, w.Region,
-		w.AvailabilityDomain, w.Shape, w.Ocpus, w.MemoryGB)
+		w.AvailabilityDomain, w.Shape, w.Ocpus, w.MemoryGB, w.FaultDomain)
 	if err != nil {
 		_ = s.st.TouchCapacityWatch(ctx, w.ID, shortErr(err))
 		return err
 	}
 
 	prev := w.LastStatus
-	status := report.StatusOf(w.Shape)
+	// 指定了故障域就只看那一个域：AD 级有货不等于该 FD 有货，
+	// 用 AD 级状态去推 FD 监控会误报。
+	var status string
 	var count int64
-	for _, a := range report.ShapeAvailabilities {
-		if a.InstanceShape == w.Shape {
-			count = a.AvailableCount
-			break
+	if w.FaultDomain != "" {
+		status = report.StatusOfFD(w.Shape, w.FaultDomain)
+		count = report.CountOfFD(w.Shape, w.FaultDomain)
+	} else {
+		status = report.StatusOf(w.Shape)
+		for _, a := range report.ShapeAvailabilities {
+			if a.InstanceShape == w.Shape {
+				count = a.AvailableCount
+				break
+			}
 		}
 	}
 
@@ -137,10 +145,13 @@ func (s *Service) probeOne(ctx context.Context, w *store.CapacityWatch) error {
 //
 // 弹性规格才带 ShapeConfig：E2.1.Micro 这类固定规格带上会被 OCI 拒掉，
 // 而返回的错误指向参数格式，很难联想到是这里多塞了一个字段。
+//
+// faultDomain 为空表示不指定故障域（看整个可用域，行为与以前一致）；
+// 指定时只查那一个故障域，报告里也只返回该域的行。
 func (s *Service) Probe(ctx context.Context, client *ociclient.Client,
-	region, ad, shape string, ocpus, memoryGB float64) (*ociclient.CapacityReport, error) {
+	region, ad, shape string, ocpus, memoryGB float64, faultDomain string) (*ociclient.CapacityReport, error) {
 
-	req := ociclient.CapacityShapeRequest{InstanceShape: shape}
+	req := ociclient.CapacityShapeRequest{InstanceShape: shape, FaultDomain: faultDomain}
 	if ocpus > 0 || memoryGB > 0 {
 		req.InstanceShapeConfig = &ociclient.ShapeConfig{
 			Ocpus:       float32(ocpus),

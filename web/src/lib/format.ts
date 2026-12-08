@@ -5,7 +5,8 @@ export function usageTone(used: number, limit: number): string {
   if (!limit) return 'var(--text-tertiary)'
   const p = used / limit
   if (p >= 1) return 'var(--danger)'
-  if (p >= 0.9) return 'var(--warning)'
+  // 草图定的阈值：80% 琥珀、100% 红。
+  if (p >= 0.8) return 'var(--warning)'
   return 'var(--accent)'
 }
 

@@ -131,13 +131,15 @@ func (s *Server) handleListImages(w http.ResponseWriter, r *http.Request) {
 }
 
 type launchRequest struct {
-	AccountID          string  `json:"accountId"`
-	Region             string  `json:"region"`
-	AvailabilityDomain string  `json:"availabilityDomain"`
-	DisplayName        string  `json:"displayName"`
-	Shape              string  `json:"shape"`
-	Ocpus              float32 `json:"ocpus"`
-	MemoryInGBs        float32 `json:"memoryInGbs"`
+	AccountID          string `json:"accountId"`
+	Region             string `json:"region"`
+	AvailabilityDomain string `json:"availabilityDomain"`
+	// FaultDomain 是规范故障域名（FAULT-DOMAIN-1/2/3），空串表示自动选择。
+	FaultDomain string  `json:"faultDomain"`
+	DisplayName string  `json:"displayName"`
+	Shape       string  `json:"shape"`
+	Ocpus       float32 `json:"ocpus"`
+	MemoryInGBs float32 `json:"memoryInGbs"`
 	// BaselineOcpuUtilization 为空表示不突发。
 	BaselineOcpuUtilization string `json:"baselineOcpuUtilization"`
 	ImageID                 string `json:"imageId"`
@@ -183,6 +185,12 @@ func (s *Server) handleLaunchInstance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	fd, ok := ociclient.NormalizeFaultDomain(req.FaultDomain)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "bad_fault_domain", i18n.M("api.cap.bad_fault_domain"))
+		return
+	}
+	req.FaultDomain = fd
 	client, acc, err := s.conns.ForID(r.Context(), req.AccountID)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "credentials", err.Error())
@@ -202,6 +210,15 @@ func (s *Server) handleLaunchInstance(w http.ResponseWriter, r *http.Request) {
 	}, func(ctx context.Context, p *jobsvc.Progress) (jobsvc.Outcome, error) {
 		return s.runLaunch(ctx, p, client, acc, region, req, who)
 	})
+}
+
+// launchDetail 拼创建实例的审计摘要，指定了故障域时带上它。
+func launchDetail(req launchRequest, region, ad string) string {
+	detail := req.Shape + " · " + region + " · " + ad
+	if req.FaultDomain != "" {
+		detail += " · " + req.FaultDomain
+	}
+	return detail
 }
 
 func (s *Server) runLaunch(ctx context.Context, p *jobsvc.Progress, client *ociclient.Client,
@@ -300,6 +317,7 @@ func (s *Server) runLaunch(ctx context.Context, p *jobsvc.Progress, client *ocic
 	launchReq := ociclient.LaunchInstanceRequest{
 		CompartmentID:      acc.CompartmentOCID,
 		AvailabilityDomain: ad,
+		FaultDomain:        req.FaultDomain,
 		DisplayName:        strings.TrimSpace(req.DisplayName),
 		Shape:              req.Shape,
 		ShapeConfig:        shapeConfig,
@@ -362,7 +380,7 @@ func (s *Server) runLaunch(ctx context.Context, p *jobsvc.Progress, client *ocic
 
 	s.audit(who, store.AuditEntry{
 		Action: "instance_launch", AccountID: acc.ID, Target: created.DisplayName,
-		Detail: req.Shape + " · " + region + " · " + ad,
+		Detail: launchDetail(req, region, ad),
 	})
 
 	for _, warn := range ipv6Warnings {

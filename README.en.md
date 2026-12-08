@@ -19,6 +19,17 @@ Consolidate compute, networking, storage, billing, and audit resources across mu
 
 </div>
 
+> ## Fork note
+>
+> This repository is a fork of [jsongmax/oci-core](https://github.com/jsongmax/oci-core) v0.7.3 (MIT License), maintained independently. It is not affiliated with the upstream project, and upstream updates are not merged automatically.
+>
+> Main changes over upstream:
+>
+> - Full-site UI redesign: warm grey-paper + burnt-orange precision-instrument style, card lists on mobile, sidebar on desktop
+> - Fault-domain support: per-FD capacity probe rows, FD-scoped capacity watches, FD selector when creating instances
+> - Volume backups: manual boot-volume / block-volume backup, list and delete, free quota shown as "used X / 5" per account
+> - Deployment tweaks: host port mapped to 18080, trust proxy enabled
+
 <img src="docs/screenshots/overview.png" alt="OCI Core Overview" width="100%">
 
 ---

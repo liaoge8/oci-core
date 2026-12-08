@@ -5,7 +5,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useStore } from '@/store'
 import { acctColor } from '@/lib/format'
-import { baselineOptions, baselineText, shortAd } from '@/lib/adapt'
+import { baselineOptions, baselineText, shortAd, shortFd } from '@/lib/adapt'
 import { ALWAYS_FREE } from '@/lib/freetier'
 import {
   launch as launchApi, hunt as huntApi, insights, network, errorText,
@@ -127,8 +127,29 @@ const form = reactive({
   ipv6: false,
   name: '',
   sshKey: '',
-  cloudInit: ''
+  cloudInit: '',
+  /** 容错域完整名（FAULT-DOMAIN-1/2/3）。空串表示自动，让 Oracle 选择。 */
+  faultDomain: ''
 })
+
+/**
+ * 从容量页「去 FD-X 开机器」带入的预填值（DrawerRequest preset）。
+ *
+ * 只在打开时应用一次：账号、规格、算力、容错域。名字仍自动生成，
+ * 创建方式仍默认立即创建——预设只填参数，不改行为。
+ */
+{
+  const preset = state.drawer?.kind === 'create-instance' ? state.drawer.preset : undefined
+  if (preset) {
+    if (preset.accountId && state.accounts.some(a => a.id === preset.accountId)) {
+      form.accountId = preset.accountId
+    }
+    if (preset.shape) form.shape = preset.shape
+    if (preset.ocpus) form.ocpu = preset.ocpus
+    if (preset.memoryGb) form.memGb = preset.memoryGb
+    if (preset.faultDomain) form.faultDomain = preset.faultDomain
+  }
+}
 
 /* ---------- 远端选项 ---------- */
 
@@ -336,6 +357,38 @@ async function loadQuota() {
     quota.ocpuLimit = 0
     quota.memLimit = 0
     quota.blockLimit = 0
+  }
+}
+
+/**
+ * 容错域列表。
+ *
+ * 优先从后端取（GET /api/accounts/{id}/fault-domains）。接口不存在或
+ * 失败时退回静态 FD-1/2/3——三个域是 OCI 的常规配置，静态值够用，
+ * 不能因为读不到列表就把创建流程卡住。
+ */
+const STATIC_FDS = ['FAULT-DOMAIN-1', 'FAULT-DOMAIN-2', 'FAULT-DOMAIN-3']
+const fdOptions = ref<string[]>([...STATIC_FDS])
+let fdKey = ''
+
+async function loadFaultDomains() {
+  if (!form.accountId || !region.value || !form.ad) return
+  const key = `${form.accountId}|${region.value}|${form.ad}`
+  if (key === fdKey) return
+  fdKey = key
+  try {
+    const { faultDomains } = await launchApi.faultDomains(form.accountId, region.value, form.ad)
+    if (key !== fdKey) return
+    if (faultDomains?.length) {
+      fdOptions.value = faultDomains
+      // 之前选中的域不在新列表里（换了 AD）：退回自动，而不是带着一个无效值提交。
+      if (form.faultDomain && !faultDomains.includes(form.faultDomain)) form.faultDomain = ''
+    }
+  } catch {
+    if (key !== fdKey) return
+    // 接口不存在（旧后端）或查不到：静态三项兜底，不再提示。
+    // 每个可用域固定就是三个容错域，兜底值恒正确，报错式提示只会吓人。
+    fdOptions.value = [...STATIC_FDS]
   }
 }
 
@@ -590,7 +643,9 @@ async function next() {
       assignPublicIp: form.publicIp,
       enableIpv6: form.ipv6,
       sshPublicKey: form.sshKey.trim() || undefined,
-      cloudInit: form.cloudInit.trim() || undefined
+      cloudInit: form.cloudInit.trim() || undefined,
+      // 自动时不传字段：保持老行为，后端缺省就是自动选择。
+      faultDomain: form.faultDomain || undefined
     })
   } finally {
     submitting.value = false
@@ -687,9 +742,9 @@ watch(() => form.accountId, async () => {
 
 watch(() => form.region, () => void loadRegionOptions())
 watch(region, refreshAutoName)
-// 换可用域要重查规格：各 AD 的硬件不一定一样，永久免费的 E2.1.Micro
+// 换可用域要重查规格与容错域：各 AD 的硬件不一定一样，永久免费的 E2.1.Micro
 // 更是只在其中一个 AD 上提供。
-watch(() => form.ad, () => void loadShapes())
+watch(() => form.ad, () => { void loadShapes(); void loadFaultDomains() })
 watch(() => form.shape, () => {
   if (step.value >= 3) void loadImages()
 })
@@ -711,6 +766,24 @@ watch(() => form.shape, () => {
 
     <DrawerBody>
       <p v-if="optionError" class="err">{{ optionError }}</p>
+
+      <!-- 创建方式置顶：立即创建 vs 容量守候是整单的性质，决定提交后走哪条路。
+           以前它藏在最后一步中间，用户一路点下来根本看不到，守候任务就没建出来。
+           现在每一步顶上都能看到；默认值仍是立即创建，不改行为。 -->
+      <SectionCard :title="t.createInst.mode" class="mode-first">
+        <div class="pad">
+          <div class="modes">
+            <button class="mode" :class="{ 'is-on': mode === 'now' }" @click="mode = 'now'">
+              <span class="mode__t">{{ t.createInst.now }}</span>
+              <span class="mode__s">{{ t.createInst.nowSub }}</span>
+            </button>
+            <button class="mode" :class="{ 'is-on': mode === 'hunt' }" @click="mode = 'hunt'">
+              <span class="mode__t">{{ t.createInst.hunt }}</span>
+              <span class="mode__s">{{ t.createInst.huntSub }}</span>
+            </button>
+          </div>
+        </div>
+      </SectionCard>
 
       <template v-if="step === 0">
         <SectionCard :title="t.createInst.pickAccount" :note="t.createInst.pickAccountNote">
@@ -759,6 +832,21 @@ watch(() => form.shape, () => {
               <span class="opt__sub mono">{{ ad.name }}</span>
             </span>
           </button>
+        </SectionCard>
+
+        <SectionCard :title="t.createInst.fd" :note="t.createInst.fdNote">
+          <div class="pad">
+            <div class="seg" role="group" :aria-label="t.createInst.fd">
+              <button type="button" :class="{ 'is-on': form.faultDomain === '' }"
+                      @click="form.faultDomain = ''">{{ t.createInst.fdAuto }}</button>
+              <button v-for="fd in fdOptions" :key="fd" type="button"
+                      :class="{ 'is-on': form.faultDomain === fd }"
+                      @click="form.faultDomain = fd">{{ shortFd(fd) }}</button>
+            </div>
+            <p class="hint">
+              {{ form.faultDomain ? t.createInst.fdHintPicked(shortFd(form.faultDomain)) : t.createInst.fdHintAuto }}
+            </p>
+          </div>
         </SectionCard>
       </template>
 
@@ -955,21 +1043,6 @@ watch(() => form.shape, () => {
           </div>
         </SectionCard>
 
-        <SectionCard :title="t.createInst.mode">
-          <div class="pad">
-            <div class="modes">
-              <button class="mode" :class="{ 'is-on': mode === 'now' }" @click="mode = 'now'">
-                <span class="mode__t">{{ t.createInst.now }}</span>
-                <span class="mode__s">{{ t.createInst.nowSub }}</span>
-              </button>
-              <button class="mode" :class="{ 'is-on': mode === 'hunt' }" @click="mode = 'hunt'">
-                <span class="mode__t">{{ t.createInst.hunt }}</span>
-                <span class="mode__s">{{ t.createInst.huntSub }}</span>
-              </button>
-            </div>
-          </div>
-        </SectionCard>
-
         <SectionCard v-if="mode === 'hunt'" :title="t.createInst.huntParams"
                      :note="t.createInst.huntParamsNote">
           <div class="pad">
@@ -1030,6 +1103,7 @@ watch(() => form.shape, () => {
           <KeyValueList :items="[
             { k: t.createInst.kAccount, v: `${account.alias} · ${account.code}`, tone: acctColor(account.colorIndex) },
             { k: t.createInst.kRegion, v: `${region} · ${shortAd(form.ad)}`, mono: true },
+            { k: t.createInst.kFd, v: form.faultDomain ? shortFd(form.faultDomain) : t.createInst.fdAuto, mono: true },
             { k: t.createInst.kShape, v: form.shape, mono: true },
             { k: t.createInst.kCompute, v: `${form.ocpu} OCPU · ${form.memGb} GB`
               + (canBurst && form.baseline ? ` · ${baselineText(form.baseline)}` : ''), mono: true },
@@ -1127,6 +1201,15 @@ watch(() => form.shape, () => {
 }
 
 .pad { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+
+/* 容错域分段选择：与容量页同一套，选中是焦橙实底。 */
+.seg { display: flex; border: 1px solid var(--border-default); border-radius: 11px; overflow: hidden; background: #fff; }
+.seg button {
+  flex: 1; padding: 10px 8px; font-size: 14px; font-weight: 600; color: var(--text-secondary);
+  min-height: 40px; border: 0; background: transparent; cursor: pointer; white-space: nowrap;
+}
+.seg button + button { border-left: 1px solid var(--border-subtle); }
+.seg button.is-on { background: var(--accent); color: #fff; }
 .slider { display: flex; flex-direction: column; gap: 8px; }
 .slider__head { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-secondary); }
 .slider__head .mono { color: var(--text-primary); }
@@ -1163,7 +1246,9 @@ input[type='range'] { width: 100%; accent-color: var(--accent); }
   transition: border-color var(--dur-fast), background var(--dur-fast);
 }
 .mode:hover { border-color: var(--border-strong); }
-.mode.is-on { border-color: var(--accent); background: var(--bg-raised); }
+.mode.is-on { border-color: var(--accent); background: var(--accent-soft); }
+/* 置顶的创建方式卡：焦橙描边，表明这是整单先要定的性质 */
+.mode-first { border-color: var(--accent); }
 
 .mode__t { font-size: var(--t-sm); font-weight: 600; }
 .mode__s { font-size: var(--t-2xs); color: var(--text-3); line-height: 1.6; }

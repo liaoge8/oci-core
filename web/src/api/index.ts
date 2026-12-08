@@ -351,6 +351,8 @@ export interface LaunchInput {
   enableIpv6?: boolean
   sshPublicKey?: string
   cloudInit?: string
+  /** 容错域完整名 FAULT-DOMAIN-1/2/3。缺省表示自动（让 Oracle 选择）。 */
+  faultDomain?: string
 }
 
 export const launch = {
@@ -373,7 +375,18 @@ export const launch = {
     }),
 
   /** 创建在后台任务里跑，任务会一直等到实例 RUNNING */
-  create: (input: LaunchInput) => http.post<D.JobAcceptedDTO>('/api/launch', input)
+  create: (input: LaunchInput) => http.post<D.JobAcceptedDTO>('/api/launch', input),
+
+  /**
+   * 某个账号在某区域某可用域的容错域列表。
+   *
+   * 正常是 FAULT-DOMAIN-1/2/3。接口不存在（旧后端）时调用方退回静态三项，
+   * 这里不吞错——吞了就分不清"接口没实现"和"真的没有容错域"。
+   */
+  faultDomains: (accountId: string, region?: string, availabilityDomain?: string) =>
+    http.get<D.FaultDomainsDTO>(`/api/accounts/${accountId}/fault-domains`, {
+      query: { region, availabilityDomain }
+    })
 }
 
 /* ---------- 网络 ---------- */
@@ -472,7 +485,48 @@ export const storage = {
   detachVolume: (attachmentId: string, accountId: string, region: string) =>
     http.post<{ ok: boolean; notice: string }>('/api/storage/volume-attachments/detach', undefined, {
       query: { accountId, region, attachmentId }
-    })
+    }),
+
+  /* ---------- 卷备份（手动） ---------- */
+
+  /** 该实例启动盘的备份列表 + 账号名额占用。 */
+  instanceBackups: (instanceId: string) =>
+    http.get<{ backups: D.VolumeBackupDTO[]; quota: D.BackupQuotaDTO }>(
+      `/api/instances/${encodeURIComponent(instanceId)}/backups`),
+
+  createInstanceBackup: (instanceId: string, displayName?: string) =>
+    http.post<{ backup: D.VolumeBackupDTO }>(
+      `/api/instances/${encodeURIComponent(instanceId)}/backups`,
+      { displayName: displayName || undefined }),
+
+  deleteInstanceBackup: (instanceId: string, backupId: string) =>
+    http.del<{ ok: boolean }>(
+      `/api/instances/${encodeURIComponent(instanceId)}/backups/${encodeURIComponent(backupId)}`),
+
+  /** 某账号某区域的全部备份（启动盘 + 数据盘）+ 名额占用。 */
+  allBackups: (accountId: string, region?: string) =>
+    http.get<{ backups: D.AccountBackupDTO[]; quota: D.BackupQuotaDTO }>(
+      '/api/storage/backups', { query: { accountId, region } }),
+
+  volumeBackups: (volumeId: string, accountId: string, region: string) =>
+    http.get<{ backups: D.VolumeBackupDTO[]; quota: D.BackupQuotaDTO }>(
+      `/api/storage/volumes/${encodeURIComponent(volumeId)}/backups`,
+      { query: { accountId, region } }),
+
+  createVolumeBackup: (volumeId: string, accountId: string, region: string, displayName?: string) =>
+    http.post<{ backup: D.VolumeBackupDTO }>(
+      `/api/storage/volumes/${encodeURIComponent(volumeId)}/backups`,
+      { displayName: displayName || undefined }, { query: { accountId, region } }),
+
+  deleteVolumeBackup: (volumeId: string, backupId: string, accountId: string, region: string) =>
+    http.del<{ ok: boolean }>(
+      `/api/storage/volumes/${encodeURIComponent(volumeId)}/backups/${encodeURIComponent(backupId)}`,
+      { query: { accountId, region } }),
+
+  deleteBootVolumeBackup: (bootVolumeId: string, backupId: string, accountId: string, region: string) =>
+    http.del<{ ok: boolean }>(
+      `/api/storage/boot-volumes/${encodeURIComponent(bootVolumeId)}/backups/${encodeURIComponent(backupId)}`,
+      { query: { accountId, region } })
 }
 
 /* ---------- 后台任务 ---------- */
